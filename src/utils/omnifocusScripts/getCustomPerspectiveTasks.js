@@ -90,11 +90,12 @@
           deferDate: t.deferDate ? t.deferDate.toISOString() : null,
           plannedDate: t.plannedDate ? t.plannedDate.toISOString() : null,
           completed: t.completed,
+          dropped: !!(Task.Status && t.taskStatus === Task.Status.Dropped),
           flagged: t.flagged,
           estimatedMinutes: t.estimatedMinutes || null,
           repetitionRule: t.repetitionRule ? t.repetitionRule.toString() : null,
           creationDate: t.added ? t.added.toISOString() : null,
-          completionDate: t.completedDate ? t.completedDate.toISOString() : null,
+          completionDate: t.completionDate ? t.completionDate.toISOString() : null,
           parent: parentId,     // 父任务ID
           children: [],         // 子任务ID列表，后面补充
         };
