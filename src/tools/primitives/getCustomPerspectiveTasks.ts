@@ -48,7 +48,12 @@ function toTaskTreeNode(node: PerspectiveTaskNode): TaskTreeNode {
   };
 }
 
-export async function getCustomPerspectiveTasks(options: GetCustomPerspectiveTasksOptions): Promise<GetCustomPerspectiveTasksResult> {
+type RunScript = (scriptPath: string, args?: any) => Promise<any>;
+
+export async function getCustomPerspectiveTasks(
+  options: GetCustomPerspectiveTasksOptions,
+  runScript: RunScript = executeOmniFocusScript,
+): Promise<GetCustomPerspectiveTasksResult> {
   const {
     perspectiveName,
     hideCompleted = true,
@@ -57,11 +62,11 @@ export async function getCustomPerspectiveTasks(options: GetCustomPerspectiveTas
   } = options;
 
   if (!perspectiveName) {
-    return { tasks: [], totalCount: 0, text: '❌ **错误**: 透视名称不能为空' };
+    throw new Error('perspectiveName is required');
   }
 
   try {
-    const result = await executeOmniFocusScript('@getCustomPerspectiveTasks.js', {
+    const result = await runScript('@getCustomPerspectiveTasks.js', {
       perspectiveName
     });
 
@@ -109,12 +114,12 @@ export async function getCustomPerspectiveTasks(options: GetCustomPerspectiveTas
       text: formatProjectTree(perspectiveName, tree.projectGroups, tree.flatTasks.length, totalCount),
     };
   } catch (error) {
+    // Rethrow like the other get_tasks sources, so a missing perspective or a
+    // closed window reaches the router as isError instead of an empty read.
     console.error('Error in getCustomPerspectiveTasks:', error);
-    return {
-      tasks: [],
-      totalCount: 0,
-      text: `❌ **错误**: ${error instanceof Error ? error.message : String(error)}`,
-    };
+    throw new Error(
+      `Failed to get perspective tasks: ${error instanceof Error ? error.message : String(error)}`,
+    );
   }
 }
 

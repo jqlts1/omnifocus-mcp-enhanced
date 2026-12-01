@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createHandler, schema } from './getTasks.js';
+import { getCustomPerspectiveTasks } from '../primitives/getCustomPerspectiveTasks.js';
 
 const extra = undefined as never;
 
@@ -146,4 +147,40 @@ test('get_tasks returns validation errors before invoking a primitive', async ()
   assert.equal('isError' in result && result.isError, true);
   assert.match(result.content[0].text, /tagName is required/);
   assert.deepEqual(calls, []);
+});
+
+// Regression: the custom primitive caught its own failure and returned an empty
+// read, so a mistyped perspective name looked like an empty perspective.
+test('get_tasks custom source reports a failed perspective read as isError', async () => {
+  const { dependencies } = stubDependencies();
+  const handler = createHandler({
+    ...dependencies,
+    getCustomPerspectiveTasks: (options) =>
+      getCustomPerspectiveTasks(options, async () => ({
+        success: false,
+        error: 'Perspective not found: Todya',
+      })),
+  });
+
+  const result = await handler({ source: 'custom', perspectiveName: 'Todya' }, extra);
+
+  assert.equal('isError' in result && result.isError, true);
+  assert.equal('structuredContent' in result, false);
+  assert.match(result.content[0].text, /Perspective not found: Todya/);
+});
+
+test('get_tasks custom source returns success for an existing empty perspective', async () => {
+  const { dependencies } = stubDependencies();
+  const handler = createHandler({
+    ...dependencies,
+    getCustomPerspectiveTasks: (options) =>
+      getCustomPerspectiveTasks(options, async () => ({ success: true, taskMap: {}, count: 0 })),
+  });
+
+  const result = await handler({ source: 'custom', perspectiveName: 'Today' }, extra);
+
+  assert.equal('isError' in result, false);
+  assert.ok('structuredContent' in result);
+  assert.deepEqual(result.structuredContent.tasks, []);
+  assert.equal(result.structuredContent.count, 0);
 });
