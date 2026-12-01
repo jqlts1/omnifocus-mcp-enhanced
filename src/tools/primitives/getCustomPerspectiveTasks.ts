@@ -26,7 +26,7 @@ export interface GetCustomPerspectiveTasksResult extends TaskReadResult {
  * The perspective script serializes its own node type. Map it onto the shared
  * task shape so every get_tasks source returns tasks that look the same.
  */
-function toTaskTreeNode(node: PerspectiveTaskNode): TaskTreeNode {
+function toTaskTreeNode(node: PerspectiveTaskNode, includeChildren = true): TaskTreeNode {
   return {
     id: node.id,
     name: node.name,
@@ -44,7 +44,7 @@ function toTaskTreeNode(node: PerspectiveTaskNode): TaskTreeNode {
     creationDate: node.creationDate,
     tags: node.tags.map((name) => ({ name })),
     childrenCount: node.children.length,
-    children: node.children.map(toTaskTreeNode),
+    children: includeChildren ? node.children.map((child) => toTaskTreeNode(child)) : [],
   };
 }
 
@@ -82,7 +82,10 @@ export async function getCustomPerspectiveTasks(
     });
 
     const totalCount = data.count || tree.flatTasks.length;
-    const tasks = tree.flatTasks.map(toTaskTreeNode);
+    // Tree modes nest each task once under its parent; flat mode lists every
+    // visible task without children, bounded by the same limit as the text.
+    // Mapping flatTasks with children would list each subtask twice.
+    const treeTasks = tree.rootTasks.map((node) => toTaskTreeNode(node));
 
     if (tree.flatTasks.length === 0) {
       return {
@@ -94,22 +97,23 @@ export async function getCustomPerspectiveTasks(
 
     if (displayMode === 'task_tree') {
       return {
-        tasks,
+        tasks: treeTasks,
         totalCount,
         text: formatTaskTree(perspectiveName, tree.rootTasks, tree.flatTasks.length, totalCount),
       };
     }
 
     if (displayMode === 'flat') {
+      const shown = limit > 0 ? tree.flatTasks.slice(0, limit) : tree.flatTasks;
       return {
-        tasks,
+        tasks: shown.map((node) => toTaskTreeNode(node, false)),
         totalCount,
         text: formatFlatTasks(perspectiveName, tree.flatTasks, limit, totalCount),
       };
     }
 
     return {
-      tasks,
+      tasks: treeTasks,
       totalCount,
       text: formatProjectTree(perspectiveName, tree.projectGroups, tree.flatTasks.length, totalCount),
     };
