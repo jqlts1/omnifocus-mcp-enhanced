@@ -4,6 +4,12 @@
 
 const APPLE_SCRIPT_VARIABLE_NAME_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
+// What may follow a leading YYYY-MM-DD: nothing, or a time with optional
+// seconds, fraction and UTC offset. Anything else is malformed input that would
+// otherwise be silently truncated to the date.
+const TIME_SUFFIX_PATTERN =
+  /^(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(?:Z|[+-]\d{2}(?::?\d{2})?)?)?$/i;
+
 /**
  * Convert an input date string to an AppleScript-compatible, locale-independent
  * YYYY-MM-DD value.
@@ -35,6 +41,21 @@ export function formatDateForAppleScript(isoDate: string): string {
       validator.getFullYear() !== year ||
       validator.getMonth() !== month - 1 ||
       validator.getDate() !== day
+    ) {
+      throw new Error(`Invalid date string: ${isoDate}`);
+    }
+
+    // Reject a valid date followed by a malformed or out-of-range time, so
+    // "2026-12-01T25:00:00" fails instead of becoming local midnight.
+    const timeMatch = TIME_SUFFIX_PATTERN.exec(trimmed.slice(dateOnlyMatch[0].length));
+    if (!timeMatch) {
+      throw new Error(`Invalid date string: ${isoDate}`);
+    }
+    const [, hh, mm, ss] = timeMatch;
+    if (
+      (hh !== undefined && Number(hh) > 23) ||
+      (mm !== undefined && Number(mm) > 59) ||
+      (ss !== undefined && Number(ss) > 59)
     ) {
       throw new Error(`Invalid date string: ${isoDate}`);
     }

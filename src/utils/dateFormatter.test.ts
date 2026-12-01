@@ -57,3 +57,25 @@ test('appleScriptDateCode keeps date-only input at midnight', () => {
   assert.match(code, /set minutes of deferDateValue to 0/);
   assert.match(code, /set seconds of deferDateValue to 0/);
 });
+
+test('formatDateForAppleScript rejects a valid date followed by an out-of-range time', () => {
+  assert.throws(() => formatDateForAppleScript('2026-12-01T25:00:00'), /Invalid date string/);
+  assert.throws(() => formatDateForAppleScript('2026-12-01T10:60'), /Invalid date string/);
+  assert.throws(() => formatDateForAppleScript('2026-12-01T10:00:61'), /Invalid date string/);
+});
+
+test('formatDateForAppleScript rejects a malformed suffix after the date', () => {
+  assert.throws(() => formatDateForAppleScript('2026-12-01garbage'), /Invalid date string/);
+  assert.throws(() => formatDateForAppleScript('2026-12-01T9:00'), /Invalid date string/);
+});
+
+test('formatDateForAppleScript accepts valid time suffixes with seconds, fractions and offsets', () => {
+  assert.equal(formatDateForAppleScript('2026-12-01T23:59'), '2026-12-01');
+  assert.equal(formatDateForAppleScript('2026-12-01T23:59:59.123Z'), '2026-12-01');
+  assert.equal(formatDateForAppleScript('2026-12-01T08:00:00-08:00'), '2026-12-01');
+  assert.equal(formatDateForAppleScript('2026-12-01 08:00'), '2026-12-01');
+});
+
+test('appleScriptDateCode refuses an out-of-range time instead of writing midnight', () => {
+  assert.throws(() => appleScriptDateCode('2026-12-01T25:00:00', 'dueDateValue'), /Invalid date string/);
+});
