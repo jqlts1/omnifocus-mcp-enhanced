@@ -11,6 +11,15 @@ export interface FilterTasksContinuation {
   sortOrder: 'asc' | 'desc';
   lastValue: CursorSortValue;
   lastId: string;
+  /**
+   * Set when a long string sort value had to be cut to keep the cursor within
+   * MAX_CURSOR_BYTES. lastValue then holds a prefix; the OmniJS script recovers
+   * the exact value from the boundary task (lastId) and checks it against
+   * lastValueLength and lastValueHash.
+   */
+  lastValueTruncated?: true;
+  lastValueLength?: number;
+  lastValueHash?: string;
 }
 
 interface FilterTasksCursorPayload extends FilterTasksContinuation {
@@ -68,6 +77,23 @@ function isSortSpecificValue(sortBy: string, value: CursorSortValue): boolean {
   return typeof value === 'string';
 }
 
+/**
+ * FNV-1a over UTF-16 code units, as 8 hex digits. filterTasks.js carries an
+ * identical copy (cursorValueHash); the two must stay in sync.
+ */
+export function cursorValueHash(value: string): string {
+  let hash = 0x811c9dc5;
+  for (let index = 0; index < value.length; index += 1) {
+    hash ^= value.charCodeAt(index);
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return hash.toString(16).padStart(8, '0');
+}
+
+function encodePayload(payload: FilterTasksCursorPayload): string {
+  return Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+}
+
 export function encodeFilterTasksCursor(
   options: FilterTasksOptions,
   continuation: FilterTasksContinuation,
@@ -77,7 +103,32 @@ export function encodeFilterTasksCursor(
     fingerprint: filterTasksQueryFingerprint(options),
     ...continuation,
   };
-  return Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+  const cursor = encodePayload(payload);
+  if (cursor.length <= MAX_CURSOR_BYTES) return cursor;
+
+  // Every cursor the server issues must be accepted by decodeFilterTasksCursor,
+  // so cut a long string sort value to a prefix and let the script recover the
+  // exact value from the boundary task.
+  const full = continuation.lastValue;
+  if (typeof full !== 'string') {
+    throw new Error('filter_tasks cursor exceeds the maximum size');
+  }
+  let prefixLength = full.length;
+  while (prefixLength > 0) {
+    prefixLength = Math.floor((prefixLength * MAX_CURSOR_BYTES) / cursor.length * 0.9);
+    let prefix = full.slice(0, prefixLength);
+    // Do not leave half of a surrogate pair at the end.
+    if (/[\uD800-\uDBFF]$/.test(prefix)) prefix = prefix.slice(0, -1);
+    const truncated = encodePayload({
+      ...payload,
+      lastValue: prefix,
+      lastValueTruncated: true,
+      lastValueLength: full.length,
+      lastValueHash: cursorValueHash(full),
+    });
+    if (truncated.length <= MAX_CURSOR_BYTES) return truncated;
+  }
+  throw new Error('filter_tasks cursor exceeds the maximum size');
 }
 
 export function decodeFilterTasksCursor(
@@ -129,10 +180,26 @@ export function decodeFilterTasksCursor(
     throw new Error('Invalid filter_tasks cursor: sort value has the wrong type');
   }
 
-  return {
+  const continuation: FilterTasksContinuation = {
     sortBy: value.sortBy,
     sortOrder: value.sortOrder,
     lastValue: value.lastValue,
     lastId: value.lastId,
   };
+  if (value.lastValueTruncated !== undefined) {
+    if (
+      value.lastValueTruncated !== true ||
+      typeof value.lastValue !== 'string' ||
+      !Number.isInteger(value.lastValueLength) ||
+      (value.lastValueLength as number) <= value.lastValue.length ||
+      typeof value.lastValueHash !== 'string' ||
+      !/^[0-9a-f]{8}$/.test(value.lastValueHash)
+    ) {
+      throw new Error('Invalid filter_tasks cursor: incomplete payload');
+    }
+    continuation.lastValueTruncated = true;
+    continuation.lastValueLength = value.lastValueLength;
+    continuation.lastValueHash = value.lastValueHash;
+  }
+  return continuation;
 }

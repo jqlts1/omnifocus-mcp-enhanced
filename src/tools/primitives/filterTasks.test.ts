@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
+import { decodeFilterTasksCursor, encodeFilterTasksCursor } from './filterTasksCursor.js';
 
 const STATUS = {
   Available: 'AVAILABLE',
@@ -480,4 +481,51 @@ test('filterTasks OmniJS created/modified filters exclude tasks with no dates', 
 
   const modifiedResult = runFilter(tasks, { modifiedAfter: '2026-07-01' }, NOW);
   assert.deepEqual(modifiedResult.tasks.map((item: any) => item.id), ['no-added', 'with-date']);
+});
+
+test('filterTasks OmniJS continues exactly from a truncated long-name cursor', () => {
+  const stem = 'Long '.repeat(800);
+  const tasks = [
+    task('a', { name: `${stem}a` }),
+    task('b', { name: `${stem}b` }),
+    task('c', { name: `${stem}c` }),
+  ];
+  const options = { sortBy: 'name' as const, sortOrder: 'asc' as const, limit: 1 };
+  let continuation: any;
+  const seen: string[] = [];
+  for (let page = 0; page < 3; page += 1) {
+    const result = runFilter(tasks, { ...options, continuation }, NOW);
+    seen.push(...result.tasks.map((item: any) => item.id));
+    if (!result.hasMore) break;
+    const cursor = encodeFilterTasksCursor(options, {
+      sortBy: 'name',
+      sortOrder: 'asc',
+      lastValue: result.lastSortTuple.value,
+      lastId: result.lastSortTuple.id,
+    });
+    assert.ok(cursor.length <= 2048);
+    continuation = decodeFilterTasksCursor(cursor, options);
+    assert.equal(continuation.lastValueTruncated, true);
+  }
+  assert.deepEqual(seen, ['a', 'b', 'c']);
+});
+
+test('filterTasks OmniJS widens a truncated boundary when the boundary task changed', () => {
+  const stem = 'Long '.repeat(800);
+  const tasks = [task('b', { name: `${stem}b` }), task('c', { name: `${stem}c` })];
+  const result = runFilter(tasks, {
+    sortBy: 'name',
+    sortOrder: 'asc',
+    continuation: {
+      sortBy: 'name',
+      sortOrder: 'asc',
+      lastValue: stem.toLowerCase().slice(0, 100),
+      lastId: 'gone',
+      lastValueTruncated: true,
+      lastValueLength: 4001,
+      lastValueHash: '00000000',
+    },
+  }, NOW);
+  // Never skips: every task at or after the prefix comes back.
+  assert.deepEqual(result.tasks.map((item: any) => item.id), ['b', 'c']);
 });

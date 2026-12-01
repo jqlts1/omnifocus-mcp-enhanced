@@ -4,6 +4,7 @@ import {
   decodeFilterTasksCursor,
   encodeFilterTasksCursor,
   filterTasksQueryFingerprint,
+  cursorValueHash,
 } from './filterTasksCursor.js';
 
 const query = {
@@ -75,4 +76,30 @@ test('filter cursor rejects malformed, incomplete, unknown, and oversized values
     sortBy: 'dueDate', sortOrder: 'asc', lastValue: 1, lastId: 'task-1',
   });
   assert.throws(() => decodeFilterTasksCursor(wrongType, query), /wrong type/);
+});
+
+// Regression: a page ending on a task with a long name produced a cursor the
+// decoder then rejected as too large.
+test('filter cursor stays within the accepted size for very long sort values', () => {
+  const nameQuery = { ...query, sortBy: 'name' as const };
+  const longValue = 'x'.repeat(5000) + 'tail';
+  const cursor = encodeFilterTasksCursor(nameQuery, {
+    sortBy: 'name', sortOrder: 'asc', lastValue: longValue, lastId: 'task-long',
+  });
+  assert.ok(cursor.length <= 2048, `cursor length ${cursor.length}`);
+
+  const decoded = decodeFilterTasksCursor(cursor, nameQuery);
+  assert.equal(decoded.lastId, 'task-long');
+  assert.equal(decoded.lastValueTruncated, true);
+  assert.equal(decoded.lastValueLength, longValue.length);
+  assert.equal(decoded.lastValueHash, cursorValueHash(longValue));
+  assert.ok(longValue.startsWith(decoded.lastValue as string));
+});
+
+test('filter cursor keeps short sort values untruncated', () => {
+  const nameQuery = { ...query, sortBy: 'name' as const };
+  const cursor = encodeFilterTasksCursor(nameQuery, {
+    sortBy: 'name', sortOrder: 'asc', lastValue: 'short', lastId: 'task-1',
+  });
+  assert.equal(decodeFilterTasksCursor(cursor, nameQuery).lastValueTruncated, undefined);
 });

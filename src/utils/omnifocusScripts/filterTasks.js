@@ -337,12 +337,46 @@
           return true;
         })
       : filteredTasks;
+    // FNV-1a over UTF-16 code units; must match cursorValueHash in
+    // filterTasksCursor.ts.
+    function cursorValueHash(value) {
+      let hash = 0x811c9dc5;
+      for (let index = 0; index < value.length; index += 1) {
+        hash ^= value.charCodeAt(index);
+        hash = Math.imul(hash, 0x01000193) >>> 0;
+      }
+      return ("0000000" + hash.toString(16)).slice(-8);
+    }
+
+    let boundaryValue = continuation ? continuation.lastValue : null;
+    let boundaryId = continuation ? continuation.lastId : null;
+    if (continuation && continuation.lastValueTruncated === true) {
+      // A long sort value was cut to keep the cursor bounded. Recover the exact
+      // value from the boundary task when it is unchanged.
+      const prefix = continuation.lastValue;
+      const boundaryTask = tasksById[continuation.lastId];
+      const current = boundaryTask ? normalizeSortValue(boundaryTask) : null;
+      if (
+        typeof current === "string" &&
+        current.length === continuation.lastValueLength &&
+        current.slice(0, prefix.length) === prefix &&
+        cursorValueHash(current) === continuation.lastValueHash
+      ) {
+        boundaryValue = current;
+      } else {
+        // The boundary task changed or is gone. Widen the boundary to the
+        // prefix so the next page may repeat a task but never skips one.
+        boundaryValue = sortOrder === "desc" ? prefix + "\uffff" : prefix;
+        boundaryId = sortOrder === "desc" ? "\uffff" : "";
+      }
+    }
+
     const remainingTasks = continuation
       ? paginatedTasks.filter((task) => compareTuple(
           normalizeSortValue(task),
           String(task.id.primaryKey),
-          continuation.lastValue,
-          continuation.lastId,
+          boundaryValue,
+          boundaryId,
         ) > 0)
       : paginatedTasks.slice();
     remainingTasks.sort(compareTasks);
