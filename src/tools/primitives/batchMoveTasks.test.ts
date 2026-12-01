@@ -169,3 +169,35 @@ test('batch move marks an existing destination as unchanged', () => {
   assert.equal(result.results[0].changed, false);
   assert.equal(result.results[0].verified, true);
 });
+
+// Regression: the project check compared only containingProject, so a subtask
+// asked to move to the top level of its own project was reported unchanged.
+test('batch move lifts a nested task to the top level of its current project', () => {
+  const alpha = project('project-alpha');
+  const parent = task('parent', alpha);
+  const child = task('child', parent);
+
+  const result = runBatch([
+    { taskId: 'child', projectId: alpha.id.primaryKey },
+  ], [parent, child], [alpha]);
+
+  assert.equal(result.success, true);
+  assert.equal(result.movedCount, 1);
+  assert.equal(result.results[0].changed, true);
+  assert.equal(child.parent, null);
+  assert.equal(child.containingProject?.id.primaryKey, alpha.id.primaryKey);
+});
+
+test('batch move treats a task under the project root task as already at the top level', () => {
+  const alpha = project('project-alpha', 'root-alpha');
+  const root = task('root-alpha', alpha);
+  const first = task('first', root);
+
+  const result = runBatch([
+    { taskId: 'first', projectId: alpha.id.primaryKey },
+  ], [root, first], [alpha]);
+
+  assert.equal(result.success, true);
+  assert.equal(result.movedCount, 0);
+  assert.equal(result.results[0].verified, true);
+});

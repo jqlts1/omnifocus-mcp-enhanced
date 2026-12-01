@@ -89,7 +89,20 @@
       return !!actualParent && actualParent.id.primaryKey === destination.object.id.primaryKey;
     }
     if (!task.containingProject) return false;
-    return task.containingProject.id.primaryKey === destination.object.id.primaryKey;
+    if (task.containingProject.id.primaryKey !== destination.object.id.primaryKey) return false;
+    // The destination is the project's top level, so a task nested under
+    // another task in the same project still needs to move. OmniJS may report
+    // a top-level task's parent as the project's own root task.
+    const actualParent = parentTask(task);
+    return !actualParent || isProjectRootTask(actualParent, destination.object);
+  }
+
+  function isProjectRootTask(candidate, project) {
+    try {
+      return !!(project && project.task && candidate.id.primaryKey === project.task.id.primaryKey);
+    } catch (error) {
+      return false;
+    }
   }
 
   function rollback(plans) {
