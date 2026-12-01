@@ -121,3 +121,22 @@ test('manage_folders rejects invalid arguments before mutation', async () => {
   assert.match(result.content[0].text, /id or name is required/);
   assert.deepEqual(calls, []);
 });
+
+// Regression: an add that reported success without a folderId returned
+// "id: undefined" as a success, leaving the caller nothing to reference.
+test('manage_folders add without a folderId is an error, not a success', async () => {
+  const { dependencies } = stubDependencies();
+  dependencies.addFolder = async () =>
+    ({ success: true, name: 'Archive' }) as unknown as {
+      success: boolean;
+      folderId: string;
+      name: string;
+    };
+  const handler = createHandler(dependencies);
+
+  const result = await handler({ action: 'add', name: 'Archive' }, extra);
+
+  assert.equal('isError' in result && result.isError, true);
+  assert.equal('structuredContent' in result, false);
+  assert.match(result.content[0].text, /returned no folder ID/);
+});

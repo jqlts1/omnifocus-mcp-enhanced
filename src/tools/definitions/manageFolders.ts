@@ -254,6 +254,20 @@ export function createHandler(dependencies: FolderDependencies) {
               isError: true,
             };
           }
+          if (!result.folderId) {
+            // OmniFocus reported success without an ID. The folder may exist,
+            // but it cannot be verified or referenced, so this is not a usable
+            // success.
+            return {
+              content: [
+                {
+                  type: 'text' as const,
+                  text: `Created folder "${args.name}" but OmniFocus returned no folder ID, so it cannot be verified or referenced. Check OmniFocus for a folder with this name before retrying.`,
+                },
+              ],
+              isError: true,
+            };
+          }
           const locationText = args.parentFolderName
             ? `inside folder "${args.parentFolderName}"`
             : 'at the root level';
