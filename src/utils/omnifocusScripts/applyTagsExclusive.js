@@ -28,22 +28,32 @@
     const removedSiblings = [];
     const missing = [];
 
+    // Resolve every name before writing, so an ambiguous name fails the whole
+    // request instead of leaving a half-applied (or, in replace mode, cleared)
+    // tag set.
+    const resolved = [];
+    for (const name of tagNames) {
+      const lookup = tagResolveUniqueByName(name);
+      if (lookup.error) {
+        return JSON.stringify({ success: false, error: lookup.error });
+      }
+      if (!lookup.tag) {
+        missing.push(name);
+        continue;
+      }
+      resolved.push({ name, tag: lookup.tag });
+    }
+
     // For replace mode, clear existing tags first.
     if (mode === 'replace') {
       tagClearOnTask(task);
     }
 
-    tagNames.forEach(name => {
-      const tag = tagFindByName(name);
-      if (!tag) {
-        missing.push(name);
-        return;
-      }
-
-      tagApplyToTask(task, tag).forEach(siblingName => {
+    resolved.forEach(entry => {
+      tagApplyToTask(task, entry.tag).forEach(siblingName => {
         removedSiblings.push(siblingName);
       });
-      applied.push(name);
+      applied.push(entry.name);
     });
 
     return JSON.stringify({ success: true, applied, removedSiblings, missing });

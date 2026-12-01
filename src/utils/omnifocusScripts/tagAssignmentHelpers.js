@@ -23,6 +23,45 @@ function tagFindByName(name) {
   return null;
 }
 
+/** Stable identity for a tag. Leaf names repeat across groups; ids do not. */
+function tagKey(tagObj) {
+  return tagObj && tagObj.id && tagObj.id.primaryKey ? tagObj.id.primaryKey : null;
+}
+
+function tagFindById(id) {
+  if (!id) return null;
+  if (typeof Tag !== 'undefined' && Tag.byIdentifier) {
+    return Tag.byIdentifier(id) || null;
+  }
+  if (typeof flattenedTags !== 'undefined') {
+    const found = tagToArray(flattenedTags).filter(function (tagObj) {
+      return tagKey(tagObj) === id;
+    });
+    return found.length > 0 ? found[0] : null;
+  }
+  return null;
+}
+
+/**
+ * Resolve a tag name to exactly one tag. Returns { tag } (tag is null when no
+ * tag has the name) or { error } when several tags share it, so a write never
+ * lands on whichever duplicate happens to come first.
+ */
+function tagResolveUniqueByName(name) {
+  if (typeof flattenedTags !== 'undefined' && typeof flattenedTags.length === 'number') {
+    const matches = tagToArray(flattenedTags).filter(function (tagObj) {
+      return tagObj && tagObj.name === name;
+    });
+    if (matches.length > 1) {
+      return {
+        error: 'Ambiguous tag name: ' + name + ' matches ' + matches.length + ' tags; rename one so each name is unique',
+      };
+    }
+    if (matches.length === 1) return { tag: matches[0] };
+  }
+  return { tag: tagFindByName(name) };
+}
+
 /** Copy an OmniJS collection (TagArray) or a plain Array into a real Array. */
 function tagToArray(collection) {
   if (!collection) return [];
@@ -43,6 +82,14 @@ function tagNamesOf(taskObj) {
   return tagCurrentTags(taskObj).map(function (tag) {
     return tag && tag.name ? tag.name : String(tag);
   });
+}
+
+function tagIdsOf(taskObj) {
+  return tagCurrentTags(taskObj)
+    .map(tagKey)
+    .filter(function (id) {
+      return id !== null;
+    });
 }
 
 function tagRemoveFromTask(taskObj, tagObj) {
@@ -79,25 +126,26 @@ function tagClearOnTask(taskObj) {
 }
 
 /**
- * Every sibling name in `tagObj`'s mutually exclusive group, independent of
- * what any task currently carries. Callers that need to predict the result of
- * an add use this to simulate the removal without touching the database.
+ * Every sibling id in `tagObj`'s mutually exclusive group, independent of what
+ * any task currently carries. Callers that need to predict the result of an
+ * add use this to simulate the removal without touching the database. Ids, not
+ * names: an unrelated tag elsewhere can share a sibling's leaf name.
  */
-function tagExclusiveGroupSiblingNames(tagObj) {
-  const names = [];
-  if (!tagObj) return names;
+function tagExclusiveGroupSiblingIds(tagObj) {
+  const ids = [];
+  const ownId = tagKey(tagObj);
+  if (!ownId) return ids;
 
   const parent = tagObj.parent;
-  if (!parent || parent.childrenAreMutuallyExclusive !== true) return names;
+  if (!parent || parent.childrenAreMutuallyExclusive !== true) return ids;
 
-  const siblings = tagToArray(parent.children);
-  siblings.forEach(function (sibling) {
-    if (!sibling || !sibling.id || !tagObj.id) return;
-    if (sibling.id.primaryKey === tagObj.id.primaryKey) return;
-    names.push(sibling.name);
+  tagToArray(parent.children).forEach(function (sibling) {
+    const siblingId = tagKey(sibling);
+    if (!siblingId || siblingId === ownId) return;
+    ids.push(siblingId);
   });
 
-  return names;
+  return ids;
 }
 
 /**
@@ -106,14 +154,14 @@ function tagExclusiveGroupSiblingNames(tagObj) {
  */
 function tagRemoveExclusiveSiblings(taskObj, tagObj) {
   const removed = [];
-  const groupNames = tagExclusiveGroupSiblingNames(tagObj);
-  if (groupNames.length === 0) return removed;
+  const groupIds = tagExclusiveGroupSiblingIds(tagObj);
+  if (groupIds.length === 0) return removed;
 
   tagCurrentTags(taskObj)
     .slice()
     .forEach(function (carried) {
-      if (!carried || !carried.name) return;
-      if (groupNames.indexOf(carried.name) < 0) return;
+      const carriedId = tagKey(carried);
+      if (!carriedId || groupIds.indexOf(carriedId) < 0) return;
       tagRemoveFromTask(taskObj, carried);
       removed.push(carried.name);
     });
@@ -140,27 +188,35 @@ function tagReplaceOnTask(taskObj, tagObjects) {
 }
 
 /**
- * Predict the tag names a sequence of adds produces, starting from `startNames`.
+ * Predict the tag ids a sequence of adds produces, starting from `startIds`.
  * Mirrors tagApplyToTask exactly so a caller can verify its own write.
  */
-function tagSimulateAdds(startNames, tagObjects) {
-  let names = startNames.slice();
+function tagSimulateAdds(startIds, tagObjects) {
+  let ids = startIds.slice();
   tagObjects.forEach(function (tagObj) {
-    const siblings = tagExclusiveGroupSiblingNames(tagObj);
-    names = names.filter(function (name) {
-      return siblings.indexOf(name) < 0;
+    const siblings = tagExclusiveGroupSiblingIds(tagObj);
+    ids = ids.filter(function (id) {
+      return siblings.indexOf(id) < 0;
     });
-    const own = tagObj && tagObj.name ? tagObj.name : null;
-    if (own !== null && names.indexOf(own) < 0) names.push(own);
+    const own = tagKey(tagObj);
+    if (own !== null && ids.indexOf(own) < 0) ids.push(own);
   });
-  return names;
+  return ids;
 }
 
-/** Restore a task's tags to a snapshot of tag names. */
-function tagRestoreByNames(taskObj, names) {
+/** Display names for a list of tag ids, in the same order. */
+function tagNamesForIds(ids) {
+  return ids.map(function (id) {
+    const tagObj = tagFindById(id);
+    return tagObj && tagObj.name ? tagObj.name : id;
+  });
+}
+
+/** Restore a task's tags to a snapshot of tag ids. */
+function tagRestoreByIds(taskObj, ids) {
   tagClearOnTask(taskObj);
-  (names || []).forEach(function (name) {
-    const tagObj = tagFindByName(name);
+  (ids || []).forEach(function (id) {
+    const tagObj = tagFindById(id);
     if (tagObj) tagAddToTask(taskObj, tagObj);
   });
 }

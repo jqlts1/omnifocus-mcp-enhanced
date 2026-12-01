@@ -585,6 +585,80 @@ test('batch edit script drops the sibling tag when adding into an exclusive grou
   assert.equal(change.after, 'High');
 });
 
+/**
+ * Two groups whose children share a leaf name ("High"), with distinct ids, the
+ * way the real database stores Energy / High and Priority / High.
+ */
+function groupsSharingLeafName(): { energyHigh: FakeTag; energyLow: FakeTag; priorityHigh: FakeTag; all: FakeTag[] } {
+  const energy = tag('Energy');
+  energy.childrenAreMutuallyExclusive = true;
+  const energyHigh: FakeTag = { id: { primaryKey: 'energy-high' }, name: 'High', parent: energy, children: [] };
+  const energyLow: FakeTag = { id: { primaryKey: 'energy-low' }, name: 'Low', parent: energy, children: [] };
+  energy.children = [energyHigh, energyLow];
+
+  const priority = tag('Priority');
+  priority.childrenAreMutuallyExclusive = true;
+  const priorityHigh: FakeTag = { id: { primaryKey: 'priority-high' }, name: 'High', parent: priority, children: [] };
+  priority.children = [priorityHigh];
+
+  return { energyHigh, energyLow, priorityHigh, all: [energy, energyHigh, energyLow, priority, priorityHigh] };
+}
+
+// Regression: sibling membership compared leaf names, so adding Energy / Low
+// removed the unrelated Priority / High because Energy / High shares its name.
+test('batch edit script keeps an unrelated tag that shares a sibling leaf name', () => {
+  const groups = groupsSharingLeafName();
+  const run = runScript(
+    { items: [{ taskId: 'task-1', addTags: ['Low'] }] },
+    { tasks: [task('task-1', { tags: [groups.priorityHigh] })], tags: groups.all },
+  );
+
+  assert.equal(run.result.success, true, run.result.error);
+  assert.deepEqual(
+    run.tasks[0].tags.map((current) => current.id.primaryKey),
+    ['priority-high', 'energy-low'],
+  );
+
+  const change = changeFor(run.result, 0, 'tags');
+  assert.equal(change.before, 'High');
+  assert.equal(change.after, 'High, Low');
+});
+
+test('batch edit script rejects a tag name shared by several tags before writing', () => {
+  const groups = groupsSharingLeafName();
+  const run = runScript(
+    { items: [{ taskId: 'task-1', addTags: ['High'] }] },
+    { tasks: [task('task-1', { tags: [groups.energyLow] })], tags: groups.all },
+  );
+
+  assert.equal(run.result.success, false);
+  assert.match(run.result.error || '', /Ambiguous tag name: High matches 2 tags/);
+  assert.deepEqual(snapshotOf(run.tasks), run.before);
+});
+
+test('batch edit script restores the exact tag ids after a later item fails', () => {
+  const groups = groupsSharingLeafName();
+  const run = runScript(
+    {
+      items: [
+        { taskId: 'task-1', addTags: ['Low'] },
+        { taskId: 'task-2', flagged: true },
+      ],
+    },
+    {
+      tasks: [task('task-1', { tags: [groups.priorityHigh] }), task('task-2')],
+      tags: groups.all,
+      failWrite: { taskId: 'task-2', field: 'flagged' },
+    },
+  );
+
+  assert.equal(run.result.success, false);
+  assert.deepEqual(
+    run.tasks[0].tags.map((current) => current.id.primaryKey),
+    ['priority-high'],
+  );
+});
+
 // Regression: task.tags and tag.children are TagArray, not Array, in the real
 // database. Guarding on Array.isArray read them as empty, so exclusive-group
 // sibling removal silently never fired and a tag write failed its own read-back.
