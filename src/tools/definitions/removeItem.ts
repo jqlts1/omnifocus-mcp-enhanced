@@ -8,7 +8,7 @@ export const schema = z.object({
     .string()
     .optional()
     .describe(
-      'The name of the task or project to remove (as fallback if ID not provided)',
+      'The name of the task or project to remove. Used only when no ID is provided, and only if exactly one item has this name',
     ),
   itemType: z
     .enum(['task', 'project'])
