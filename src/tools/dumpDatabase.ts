@@ -221,13 +221,20 @@ export function normalizeOmnifocusDumpData(
   return database;
 }
 
+export interface DumpDatabaseOptions {
+  /** false also exports completed and dropped tasks, projects, and folders. */
+  hideCompleted?: boolean;
+}
+
 // Main function to dump the database
-export async function dumpDatabase(): Promise<OmnifocusDatabase> {
+export async function dumpDatabase(
+  options: DumpDatabaseOptions = {},
+): Promise<OmnifocusDatabase> {
   try {
     // Execute the OmniFocus script
-    const data = (await executeOmniFocusScript(
-      '@omnifocusDump.js',
-    )) as OmnifocusDumpData;
+    const data = (await executeOmniFocusScript('@omnifocusDump.js', {
+      hideCompleted: options.hideCompleted !== false,
+    })) as OmnifocusDumpData;
     // wait 1 second
     await new Promise((resolve) => setTimeout(resolve, 1000));
     return normalizeOmnifocusDumpData(data);

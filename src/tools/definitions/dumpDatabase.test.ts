@@ -83,6 +83,40 @@ test('formatCompactReport respects hideCompleted for inbox tasks', () => {
   assert.match(visibleOutput, /Archive notes/);
 });
 
+test('formatCompactReport hideRecurringDuplicates toggles completed copies of an open repeating task', () => {
+  const base = {
+    projectId: null,
+    parentId: null,
+    childIds: [],
+    flagged: false,
+    dueDate: null,
+    deferDate: null,
+    plannedDate: null,
+    estimatedMinutes: null,
+    tagNames: [],
+  };
+  const database = {
+    exportDate: '2026-02-12T00:00:00.000Z',
+    tasks: [
+      { ...base, id: 'repeat-open', name: 'Weekly review', completed: false, taskStatus: 'Available', isRepeating: true },
+      { ...base, id: 'repeat-done-1', name: 'Weekly review', completed: true, taskStatus: 'Completed', isRepeating: true },
+      { ...base, id: 'one-off-done', name: 'File taxes', completed: true, taskStatus: 'Completed', isRepeating: false },
+    ],
+    projects: {},
+    folders: {},
+    tags: {},
+  };
+
+  const hidden = formatCompactReport(database, { hideCompleted: false, hideRecurringDuplicates: true });
+  assert.equal((hidden.match(/Weekly review/g) || []).length, 1);
+  assert.doesNotMatch(hidden, /Weekly review #compl/);
+  assert.match(hidden, /File taxes #compl/);
+
+  const shown = formatCompactReport(database, { hideCompleted: false, hideRecurringDuplicates: false });
+  assert.equal((shown.match(/Weekly review/g) || []).length, 2);
+  assert.match(shown, /Weekly review #compl/);
+});
+
 test('formatCompactReport includes planned date marker for tasks', () => {
   assert.equal(typeof formatCompactReport, 'function');
   const plannedDate = '2026-02-20T12:00:00.000Z';

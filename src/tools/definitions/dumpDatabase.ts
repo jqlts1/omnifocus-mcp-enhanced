@@ -22,12 +22,15 @@ export async function handler(
   extra: ToolHandlerExtra,
 ) {
   try {
-    // Get raw database
-    const database = await dumpDatabase();
+    const hideCompleted = args.hideCompleted !== false; // Default to true
+
+    // Get raw database; completed and dropped items are only exported when
+    // the caller asks to see them.
+    const database = await dumpDatabase({ hideCompleted });
 
     // Format as compact report
     const formattedReport = formatCompactReport(database, {
-      hideCompleted: args.hideCompleted !== false, // Default to true
+      hideCompleted,
       hideRecurringDuplicates: args.hideRecurringDuplicates !== false, // Default to true
     });
 
@@ -88,6 +91,27 @@ Status: #next #avail #block #due #over #compl #drop\n\n`;
   // Get all tag names to compute minimum unique prefixes
   const allTagNames = Object.values(database.tags).map((tag: any) => tag.name);
   const tagPrefixMap = computeMinimumUniquePrefixes(allTagNames);
+
+  // Completing a repeating task leaves a completed copy next to the still-open
+  // task. hideRecurringDuplicates hides those closed copies when the repeating
+  // task with the same name is still open in the same place.
+  const isClosedTask = (task: any) =>
+    Boolean(
+      task.completed ||
+        task.taskStatus === 'Completed' ||
+        task.taskStatus === 'Dropped',
+    );
+  const placementKey = (task: any) =>
+    `${task.projectId || ''}\u0000${task.parentId || ''}\u0000${task.name}`;
+  const openRecurringKeys = new Set(
+    database.tasks
+      .filter((task: any) => task.isRepeating && !isClosedTask(task))
+      .map(placementKey),
+  );
+  const isRecurringDuplicate = (task: any) =>
+    hideRecurringDuplicates &&
+    isClosedTask(task) &&
+    openRecurringKeys.has(placementKey(task));
 
   // Function to get folder hierarchy path
   function getFolderPath(folderId: string): string[] {
@@ -212,6 +236,10 @@ Status: #next #avail #block #due #over #compl #drop\n\n`;
       return '';
     }
 
+    if (isRecurringDuplicate(task)) {
+      return '';
+    }
+
     // Flag symbol
     const flagSymbol = task.flagged ? '🚩 ' : '';
 
@@ -318,6 +346,7 @@ Status: #next #avail #block #due #over #compl #drop\n\n`;
     (task: any) =>
       !task.projectId &&
       !task.parentId &&
+      !isRecurringDuplicate(task) &&
       !(
         hideCompleted &&
         (task.completed ||

@@ -111,21 +111,29 @@
           tags: {}
         };
     
+        // hideCompleted: false asks for completed and dropped items too. The
+        // formatter cannot show what this export leaves out, so the filter has
+        // to be switched off here.
+        const showCompleted =
+          typeof injectedArgs !== "undefined" && injectedArgs.hideCompleted === false;
+
         // Filter active projects first to avoid unnecessary processing
-        const activeProjects = flattenedProjects.filter(project => 
-          project.status !== Project.Status.Done && 
-          project.status !== Project.Status.Dropped
+        const activeProjects = flattenedProjects.filter(project =>
+          showCompleted ||
+          (project.status !== Project.Status.Done &&
+          project.status !== Project.Status.Dropped)
         );
-        
+
         // Pre-filter active tasks to avoid repeated filtering
-        const activeTasks = flattenedTasks.filter(task => 
-          task.taskStatus !== Task.Status.Completed && 
-          task.taskStatus !== Task.Status.Dropped
+        const activeTasks = flattenedTasks.filter(task =>
+          showCompleted ||
+          (task.taskStatus !== Task.Status.Completed &&
+          task.taskStatus !== Task.Status.Dropped)
         );
-        
+
         // Pre-filter active folders
-        const activeFolders = flattenedFolders.filter(folder => 
-          folder.status !== Folder.Status.Dropped
+        const activeFolders = flattenedFolders.filter(folder =>
+          showCompleted || folder.status !== Folder.Status.Dropped
         );
         
         // Pre-filter active tags
