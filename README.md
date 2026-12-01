@@ -301,7 +301,7 @@ Only open the image attachment if there is one.
 | 🔍 **Perspective views** | Inbox, Flagged, Forecast, and Tags as first-class reads | `get_tasks` |
 | 🌟 **Custom perspectives** | Read your own perspectives — and edit the filter rules behind them | `get_tasks` (`source: "custom"`), `manage_perspectives` |
 | 🚀 **Task filtering** | Dates, estimates, notes, tags, and status in one OmniJS predicate, with cursor pagination | `filter_tasks`, `count_tasks` |
-| 🎯 **Batch operations** | Up to 100 items per transaction — preflighted, verified, and rolled back on failure | `batch_add_items`, `batch_move_tasks`, `batch_complete_tasks`, `batch_edit_items`, `batch_remove_items` |
+| 🎯 **Batch operations** | Up to 100 items per transaction — preflighted, verified, and rolled back on failure. `batch_add_items` is the exception: it adds items one by one on a best-effort basis, and earlier additions stay in OmniFocus when a later item fails | `batch_move_tasks`, `batch_complete_tasks`, `batch_edit_items`, `batch_remove_items`; best effort: `batch_add_items` |
 | 📐 **Project shaping** | One confirmed outline becomes a complete project tree | `create_project_from_outline` |
 | 🔁 **Repeating tasks** | ICS repeat rules readable and writable, verified field by field | `set_repetition_rule` |
 | 🗂️ **Folders & tags** | Nested hierarchies with cycle protection and exclusive tag groups | `manage_folders`, `manage_tags` |
@@ -324,7 +324,7 @@ Runnable examples for every row are in the **[Cookbook](https://github.com/jqlts
 7. **batch_move_tasks** - Atomically move a confirmed task set
 8. **batch_complete_tasks** - Atomically complete or reopen up to 100 tasks
 9. **batch_edit_items** - Atomically edit fields, tags, and project review cadence on up to 100 tasks or projects, with relative date shifts
-10. **batch_add_items** - Add multiple tasks or projects
+10. **batch_add_items** - Add multiple tasks or projects (best effort: not transactional; per-item results report what was added)
 11. **batch_remove_items** - Atomically delete a confirmed item set
 12. **create_project_from_outline** - Create and verify one complete project tree
 13. **get_task_by_id** - Read one task and its attachment metadata

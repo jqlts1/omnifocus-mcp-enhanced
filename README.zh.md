@@ -280,7 +280,7 @@ npx -y mcporter@latest --config $(ls -t ~/.mcporter/generated/*.json | head -1) 
 | 🔍 **透视视图** | Inbox、Flagged、Forecast、Tags 作为一等读取能力 | `get_tasks` |
 | 🌟 **自定义透视** | 不只读取自己的透视，还能编辑背后的筛选规则 | `get_tasks`（`source: "custom"`）、`manage_perspectives` |
 | 🚀 **任务筛选** | 日期、工时、备注、标签、状态统一在一个 OmniJS 谓词里，支持游标分页 | `filter_tasks`、`count_tasks` |
-| 🎯 **批量操作** | 单次事务最多 100 项，写前预检、写后验证、失败回滚 | `batch_add_items`、`batch_move_tasks`、`batch_complete_tasks`、`batch_edit_items`、`batch_remove_items` |
+| 🎯 **批量操作** | 单次事务最多 100 项，写前预检、写后验证、失败回滚。`batch_add_items` 例外：逐项尽力创建，后面的项失败时，前面已创建的项会保留在 OmniFocus 中 | `batch_move_tasks`、`batch_complete_tasks`、`batch_edit_items`、`batch_remove_items`；尽力而为：`batch_add_items` |
 | 📐 **项目塑形** | 一份确认过的方案一次建成完整项目树 | `create_project_from_outline` |
 | 🔁 **重复任务** | ICS 重复规则可读可写，逐字段验证 | `set_repetition_rule` |
 | 🗂️ **Folder 与标签** | 嵌套层级，带环路保护和互斥标签组 | `manage_folders`、`manage_tags` |
@@ -303,7 +303,7 @@ npx -y mcporter@latest --config $(ls -t ~/.mcporter/generated/*.json | head -1) 
 7. **batch_move_tasks** - 原子移动用户确认的任务集合
 8. **batch_complete_tasks** - 原子完成或恢复最多 100 个任务
 9. **batch_edit_items** - 原子修改最多 100 个任务或项目的字段、标签与项目复习周期，支持相对日期偏移
-10. **batch_add_items** - 批量创建任务或项目
+10. **batch_add_items** - 批量创建任务或项目（尽力而为，非事务；逐项结果说明实际创建了哪些）
 11. **batch_remove_items** - 原子删除用户确认的项目集合
 12. **create_project_from_outline** - 创建并验证完整项目树
 13. **get_task_by_id** - 读取单个任务及附件元信息
