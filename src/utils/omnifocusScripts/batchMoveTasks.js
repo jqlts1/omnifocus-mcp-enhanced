@@ -105,14 +105,84 @@
     }
   }
 
+  function toArray(collection) {
+    if (!collection) return null;
+    if (Array.isArray(collection)) return collection.slice();
+    if (typeof collection.length !== "number") return null;
+    const copied = [];
+    for (let index = 0; index < collection.length; index += 1) copied.push(collection[index]);
+    return copied;
+  }
+
+  // Ordered children of a location, or null when they cannot be read.
+  function childrenOf(location) {
+    try {
+      if (location.kind === "inbox") return toArray(inbox);
+      const container = location.object;
+      return toArray(container.children) || toArray(container.tasks);
+    } catch (error) {
+      return null;
+    }
+  }
+
+  function idOf(task) {
+    return task.id.primaryKey;
+  }
+
+  // Record where each task sits among its siblings before anything moves, so a
+  // rollback can put it back in place rather than at the end of its container.
+  // Order matters: in a sequential project it decides which action is next.
+  function recordOriginalPosition(plan) {
+    const siblings = childrenOf(plan.original);
+    plan.originalSiblings = siblings;
+    plan.originalIndex = siblings ? siblings.findIndex((item) => idOf(item) === idOf(plan.task)) : -1;
+  }
+
+  function restorePosition(plan, rolledBackIds) {
+    if (plan.originalSiblings && plan.originalIndex >= 0) {
+      // Anchor on the next original sibling that is not itself being put back;
+      // those stayed in place, so restoring in ascending original order before
+      // that anchor reproduces the original sequence.
+      for (let index = plan.originalIndex + 1; index < plan.originalSiblings.length; index += 1) {
+        const sibling = plan.originalSiblings[index];
+        if (rolledBackIds.has(idOf(sibling))) continue;
+        if (sibling.before) {
+          moveTasks([plan.task], sibling.before);
+          return;
+        }
+        break;
+      }
+    }
+    moveTo(plan.task, plan.original);
+  }
+
+  function orderRestored(plan) {
+    if (!plan.originalSiblings || plan.originalIndex < 0) return true;
+    const current = childrenOf(plan.original);
+    if (!current) return false;
+    const expected = plan.originalSiblings.map(idOf);
+    const actual = current.map(idOf).filter((id) => expected.indexOf(id) >= 0);
+    return actual.join("\u0000") === expected.join("\u0000");
+  }
+
   function rollback(plans) {
     const failures = [];
-    for (let index = plans.length - 1; index >= 0; index -= 1) {
-      const plan = plans[index];
+    const rolledBackIds = new Set(plans.map((plan) => idOf(plan.task)));
+    const ordered = plans
+      .map((plan, position) => ({ plan, position }))
+      .sort((a, b) => (a.plan.originalIndex - b.plan.originalIndex) || (a.position - b.position))
+      .map((entry) => entry.plan);
+    for (const plan of ordered) {
       try {
-        moveTo(plan.task, plan.original);
+        restorePosition(plan, rolledBackIds);
       } catch (error) {
         failures.push(`${plan.task.name}: ${String(error)}`);
+      }
+    }
+    for (const plan of plans) {
+      if (failures.some((entry) => entry.indexOf(`${plan.task.name}:`) === 0)) continue;
+      if (!locationMatches(plan.task, plan.original) || !orderRestored(plan)) {
+        failures.push(`${plan.task.name}: original position not restored`);
       }
     }
     return failures;
@@ -172,6 +242,7 @@
     }
 
     const changedPlans = plans.filter((plan) => !locationMatches(plan.task, plan.destination));
+    changedPlans.forEach(recordOriginalPosition);
     const movedPlans = [];
     try {
       for (const plan of changedPlans) {

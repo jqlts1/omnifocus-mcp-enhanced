@@ -9,18 +9,21 @@ interface FakeTask {
   parent: FakeTask | null;
   containingProject: FakeProject | null;
   inInbox: boolean;
+  children: FakeTask[];
   ending: { kind: 'parent'; object: FakeTask };
+  before: { kind: 'before'; object: FakeTask };
 }
 
 interface FakeProject {
   id: { primaryKey: string };
   name: string;
   task: { id: { primaryKey: string } };
+  children: FakeTask[];
   ending: { kind: 'project'; object: FakeProject };
 }
 
 function project(id: string, rootTaskId = id): FakeProject {
-  const value = { id: { primaryKey: id }, task: { id: { primaryKey: rootTaskId } }, name: id } as FakeProject;
+  const value = { id: { primaryKey: id }, task: { id: { primaryKey: rootTaskId } }, name: id, children: [] } as unknown as FakeProject;
   value.ending = { kind: 'project', object: value };
   return value;
 }
@@ -32,10 +35,17 @@ function task(id: string, location: FakeProject | FakeTask | 'inbox'): FakeTask 
     parent: typeof location === 'object' && 'parent' in location ? location : null,
     containingProject: typeof location === 'object' && !('parent' in location) ? location : null,
     inInbox: location === 'inbox',
-  } as FakeTask;
+    children: [],
+  } as unknown as FakeTask;
   value.ending = { kind: 'parent', object: value };
+  value.before = { kind: 'before', object: value };
   if (value.parent) value.containingProject = value.parent.containingProject;
+  if (typeof location === 'object') location.children.push(value);
   return value;
+}
+
+function idsIn(collection: FakeTask[]): string[] {
+  return collection.map((item) => item.id.primaryKey);
 }
 
 function runBatch(moves: any[], tasks: FakeTask[], projects: FakeProject[], failure?: { taskId: string; once?: boolean }): any {
@@ -43,8 +53,16 @@ function runBatch(moves: any[], tasks: FakeTask[], projects: FakeProject[], fail
     new URL('../../utils/omnifocusScripts/batchMoveTasks.js', import.meta.url),
     'utf8',
   );
-  const inbox = { ending: { kind: 'inbox' } };
+  // OmniJS exposes the inbox as an ordered, array-like list of top-level tasks.
+  const inbox = Object.assign(tasks.filter((item) => item.inInbox), { ending: { kind: 'inbox' } });
   let failureTriggered = false;
+
+  function containerOf(item: FakeTask): FakeTask[] {
+    if (item.parent) return item.parent.children;
+    if (item.containingProject) return item.containingProject.children;
+    return inbox;
+  }
+
   const moveTasks = ([item]: FakeTask[], destination: any) => {
     if (
       item.id.primaryKey === failure?.taskId &&
@@ -53,6 +71,20 @@ function runBatch(moves: any[], tasks: FakeTask[], projects: FakeProject[], fail
       failureTriggered = true;
       throw new Error('simulated move failure');
     }
+    const from = containerOf(item);
+    const at = from.indexOf(item);
+    if (at >= 0) from.splice(at, 1);
+
+    if (destination.kind === 'before') {
+      const anchor: FakeTask = destination.object;
+      item.parent = anchor.parent;
+      item.containingProject = anchor.containingProject;
+      item.inInbox = anchor.inInbox;
+      const target = containerOf(anchor);
+      target.splice(target.indexOf(anchor), 0, item);
+      return;
+    }
+
     item.parent = destination.kind === 'parent' ? destination.object : null;
     item.containingProject = destination.kind === 'project'
       ? destination.object
@@ -60,6 +92,7 @@ function runBatch(moves: any[], tasks: FakeTask[], projects: FakeProject[], fail
         ? destination.object.containingProject
         : null;
     item.inInbox = destination.kind === 'inbox';
+    containerOf(item).push(item);
   };
 
   const result = vm.runInNewContext(script, {
@@ -186,6 +219,43 @@ test('batch move lifts a nested task to the top level of its current project', (
   assert.equal(result.results[0].changed, true);
   assert.equal(child.parent, null);
   assert.equal(child.containingProject?.id.primaryKey, alpha.id.primaryKey);
+});
+
+// Regression: rollback appended each task to the end of its original container,
+// reordering a sequential project and changing which action is next.
+test('batch move rollback restores the original order within the project', () => {
+  const alpha = project('project-alpha');
+  const beta = project('project-beta');
+  const first = task('first', alpha);
+  const second = task('second', alpha);
+  const third = task('third', alpha);
+
+  const result = runBatch([
+    { taskId: 'first', projectId: beta.id.primaryKey },
+    { taskId: 'third', projectId: beta.id.primaryKey },
+  ], [first, second, third], [alpha, beta], { taskId: 'third', once: true });
+
+  assert.equal(result.success, false);
+  assert.match(result.error, /All completed moves were rolled back/);
+  assert.deepEqual(idsIn(alpha.children), ['first', 'second', 'third']);
+  assert.deepEqual(idsIn(beta.children), []);
+});
+
+test('batch move rollback restores adjacent tasks moved in reverse order', () => {
+  const alpha = project('project-alpha');
+  const beta = project('project-beta');
+  const first = task('first', alpha);
+  const second = task('second', alpha);
+  const third = task('third', alpha);
+
+  const result = runBatch([
+    { taskId: 'second', projectId: beta.id.primaryKey },
+    { taskId: 'first', projectId: beta.id.primaryKey },
+    { taskId: 'third', projectId: beta.id.primaryKey },
+  ], [first, second, third], [alpha, beta], { taskId: 'third', once: true });
+
+  assert.equal(result.success, false);
+  assert.deepEqual(idsIn(alpha.children), ['first', 'second', 'third']);
 });
 
 test('batch move treats a task under the project root task as already at the top level', () => {
