@@ -2,7 +2,7 @@
 
 [![npm version](https://img.shields.io/npm/v/omnifocus-mcp-enhanced.svg)](https://www.npmjs.com/package/omnifocus-mcp-enhanced)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![Node.js CI](https://img.shields.io/badge/node-%3E%3D18.0.0-brightgreen.svg)](https://nodejs.org/)
+[![Node.js CI](https://img.shields.io/badge/node-%3E%3D22.0.0-brightgreen.svg)](https://nodejs.org/)
 [![macOS](https://img.shields.io/badge/macOS-only-blue.svg)](https://www.apple.com/macos/)
 
 > **🌟 NEW: Native Custom Perspective Access with Hierarchical Display!**
@@ -192,7 +192,7 @@ Claude Code and Claude Desktop read separate configurations. If you want to use 
 - **macOS 10.15+** - OmniFocus is macOS-only
 - **OmniFocus 3+** - The application must be installed and running
 - **OmniFocus Pro** - Required for custom perspectives (new features in v1.6.0)
-- **Node.js 18+** - For running the MCP server
+- **Node.js 22+** - For running the MCP server
 - **Any MCP-capable client** - Claude Code, `mcporter`, or another MCP host
 
 ## 🚦 Start Here
@@ -505,7 +505,7 @@ Open `~/Library/Application Support/Claude/claude_desktop_config.json` and confi
 ### Troubleshooting
 
 - Ensure OmniFocus 3+ is installed and running
-- Verify Node.js 18+ is installed
+- Verify Node.js 22+ is installed
 - For Claude Code: run `claude mcp list` to confirm the server is registered
 - For Claude Desktop / Cowork: verify `claude_desktop_config.json` is valid JSON and restart the app
 - Enable accessibility permissions for terminal apps if needed

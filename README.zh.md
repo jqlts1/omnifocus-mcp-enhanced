@@ -2,7 +2,7 @@
 
 [![npm version](https://img.shields.io/npm/v/omnifocus-mcp-enhanced.svg)](https://www.npmjs.com/package/omnifocus-mcp-enhanced)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![Node.js CI](https://img.shields.io/badge/node-%3E%3D18.0.0-brightgreen.svg)](https://nodejs.org/)
+[![Node.js CI](https://img.shields.io/badge/node-%3E%3D22.0.0-brightgreen.svg)](https://nodejs.org/)
 [![macOS](https://img.shields.io/badge/macOS-only-blue.svg)](https://www.apple.com/macos/)
 
 > **🌟 新功能：原生自定义透视访问与层级显示！**
@@ -173,7 +173,7 @@ npx -y mcporter@latest --config $(ls -t ~/.mcporter/generated/*.json | head -1) 
 - **macOS 10.15+** - OmniFocus 仅支持 macOS
 - **OmniFocus 3+** - 必须安装并运行该应用程序
 - **OmniFocus Pro** - 自定义透视功能需要 Pro 版本（v1.6.0 新功能）
-- **Node.js 18+** - 运行 MCP 服务器
+- **Node.js 22+** - 运行 MCP 服务器
 - **任意支持 MCP 的客户端** - 比如 Claude Code、`mcporter` 或其他 MCP Host
 
 ## 🚦 先看这里
@@ -388,7 +388,7 @@ manage_perspectives {"action": "list"}
 ### 故障排除
 
 - 确保 OmniFocus 3+ 已安装并运行
-- 验证 Node.js 18+ 已安装
+- 验证 Node.js 22+ 已安装
 - 检查 Claude Code MCP 配置
 - 如需要，为终端应用启用辅助功能权限
 

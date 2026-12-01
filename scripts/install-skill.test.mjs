@@ -34,7 +34,7 @@ test('installer checklist names exactly the tools the server registers', () => {
 // mcporter resolves the generated runtime from PATH when --runtime is omitted,
 // emitting a `#!/usr/bin/env bun` shebang whenever Bun is installed. Agents
 // invoke the CLI from shells with a narrower PATH, where that shebang cannot
-// exec. Node 18+ is a hard preflight requirement, so pin it.
+// exec. Node 22+ is a hard preflight requirement, so pin it.
 test('generated CLI runtime is pinned to node', () => {
   assert.match(installer, /generate-cli \\\n(?:\s+--\S+[^\n]*\\\n)*?\s+--runtime node \\\n/);
 });
@@ -65,4 +65,21 @@ test('every verification invocation quotes the generated CLI path', () => {
 // impossible by construction and sends users into an endless cache-clear loop.
 test('missing-command failure does not blame a stale package', () => {
   assert.doesNotMatch(installer, /npm cache clean/);
+});
+
+// The package declares its Node minimum in engines; the installer preflight and
+// both READMEs used to say 18+ while the package required 22+. Keep them aligned.
+test('installer and READMEs state the Node minimum from package.json engines', async () => {
+  const pkg = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
+  const major = Number(/(\d+)/.exec(pkg.engines.node)[1]);
+  const readme = await readFile(new URL('../README.md', import.meta.url), 'utf8');
+  const readmeZh = await readFile(new URL('../README.zh.md', import.meta.url), 'utf8');
+
+  assert.match(installer, new RegExp(`if \\(\\( NODE_MAJOR < ${major} \\)\\); then`));
+  assert.match(installer, new RegExp(`Node ${major}\\+ is required`));
+  for (const doc of [readme, readmeZh]) {
+    assert.match(doc, new RegExp(`\\*\\*Node\\.js ${major}\\+\\*\\*`));
+    assert.match(doc, new RegExp(`node-%3E%3D${major}\\.0\\.0`));
+    assert.doesNotMatch(doc, new RegExp(`Node\\.js (?!${major}\\+)\\d+\\+`));
+  }
 });

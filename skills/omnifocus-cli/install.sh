@@ -99,10 +99,10 @@ if [[ "$(uname -s)" != "Darwin" ]]; then
 fi
 ok "macOS detected"
 
-command -v node >/dev/null 2>&1 || fail "Node.js is required but was not found. Install Node 18+ and retry."
+command -v node >/dev/null 2>&1 || fail "Node.js is required but was not found. Install Node 22+ and retry."
 NODE_MAJOR="$(node -p 'process.versions.node.split(".")[0]')"
-if (( NODE_MAJOR < 18 )); then
-  fail "Node 18+ is required (found $(node -v))."
+if (( NODE_MAJOR < 22 )); then
+  fail "Node 22+ is required (found $(node -v))."
 fi
 ok "Node $(node -v)"
 
@@ -161,7 +161,7 @@ mkdir -p "$TARGET_DIR/bin"
 # whatever is on PATH at generation time, emitting a `#!/usr/bin/env bun`
 # shebang whenever Bun happens to be installed. Agents routinely invoke the CLI
 # from a shell with a narrower PATH than the installing shell, and there the bun
-# shebang fails to exec. Node 18+ is already a hard requirement above.
+# shebang fails to exec. Node 22+ is already a hard requirement above.
 npx -y mcporter@latest generate-cli \
   --server "$SERVER_NAME" \
   --runtime node \
