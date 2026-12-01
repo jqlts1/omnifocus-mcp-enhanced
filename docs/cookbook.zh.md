@@ -501,7 +501,7 @@ get_tasks {
 
 ## 📤 结构化输出
 
-26 个工具中有 11 个在文本之外同时返回 MCP `structuredContent`，客户端可以直接把稳定 ID 和逐项结果当数据读，不必解析渲染出来的散文。文本本身没有变化——两者都返回，忽略结构化输出的客户端看到的和以前完全一样。
+26 个工具中有 16 个在文本之外同时返回 MCP `structuredContent`，客户端可以直接把稳定 ID 和逐项结果当数据读，不必解析渲染出来的散文。文本本身没有变化——两者都返回，忽略结构化输出的客户端看到的和以前完全一样。
 
 | 工具 | 结构化字段 |
 | --- | --- |
@@ -516,6 +516,11 @@ get_tasks {
 | `batch_move_tasks` | `movedCount`、`unchangedCount`、`results[]` |
 | `batch_remove_items` | `removedCount`、`results[]`（含级联删除计数） |
 | `batch_add_items` | `addedCount`、`failedCount`、`results[]`（每项带 `id` 或 `error`） |
+| `add_omnifocus_task` | `taskId`，另有 `removedSiblings`、`missingTags` 和已应用的 `repetition` |
+| `add_project` | `projectId`，另有 `removedSiblings` 和 `missingTags` |
+| `create_project_from_outline` | `projectId`、`taskCount`、`items[]`、`affectedPaths` |
+| `duplicate_task` | `newTaskId`、`name`、`childrenCount` |
+| `mark_projects_reviewed` | `reviewedAt`、`count`、`projects[]` |
 
 一个 `filter_tasks` 的返回（节选）：
 
@@ -539,4 +544,4 @@ get_tasks {
 - **失败不带结构化内容。** 调用失败时返回 `isError: true` 和纯文本。MCP SDK 对错误结果豁免输出校验，所以没有任何 schema 描述错误形状——先读 `isError`。
 - **混合操作的工具以 `action` 为键。** `manage_folders` 和 `manage_tags` 路由五个 action，返回的东西确实不同，所以只有 `action` 一定存在，其余都是可选的。先读 `action`，再读该 action 产出的字段。
 
-其余 15 个工具仍然只返回文本。`dump_database` 是导出格式而不是供你挑选的结果，`read_task_attachment` 返回的是图片内容，剩下的是单条写入，其文本本身已经写明了受影响的 ID。
+其余 10 个工具仍然只返回文本。`dump_database` 是导出格式而不是供你挑选的结果，`read_task_attachment` 返回的是图片内容，剩下的是单条编辑或删除，其文本本身已经写明了受影响的 ID。所有创建对象的工具都会以数据形式返回新 ID。

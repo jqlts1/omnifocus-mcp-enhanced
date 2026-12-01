@@ -115,3 +115,33 @@ test('the READMEs link into docs with absolute URLs, not relative paths', () => 
     );
   }
 });
+
+// The structured-output table and capability rows said 11 after v2.4.0 added
+// output schemas to five more tools. Tie every advertised count to the server.
+test('structured-output counts in the READMEs and cookbooks match the server', () => {
+  const counts = countRegistrations();
+  const withSchema = counts.toolsWithOutputSchema;
+  const textOnly = counts.tools - withSchema;
+
+  assert.match(readDoc('README.md'), new RegExp(`Structured output\\*\\* \\| ${withSchema} tools return`));
+  assert.match(readDoc('README.zh.md'), new RegExp(`结构化输出\\*\\* \\| ${withSchema} 个工具`));
+
+  const cookbook = readDoc('docs/cookbook.md');
+  assert.match(cookbook, new RegExp(`${withSchema} of the ${counts.tools} tools return MCP`));
+  assert.match(cookbook, new RegExp(`The remaining ${textOnly} tools still return text only`));
+  const cookbookZh = readDoc('docs/cookbook.zh.md');
+  assert.match(cookbookZh, new RegExp(`${counts.tools} 个工具中有 ${withSchema} 个`));
+  assert.match(cookbookZh, new RegExp(`其余 ${textOnly} 个工具仍然只返回文本`));
+
+  // Every tool with an output schema has a row in the payload table.
+  for (const [name, doc, heading] of [
+    ['docs/cookbook.md', cookbook, '## 📤 Structured Output'],
+    ['docs/cookbook.zh.md', cookbookZh, '## 📤 结构化输出'],
+  ]) {
+    const start = doc.indexOf(heading);
+    assert.ok(start >= 0, `${name} must keep its structured-output section`);
+    const table = doc.slice(start).split('\n\n').find((block) => block.startsWith('|')) ?? '';
+    const rows = table.split('\n').filter((line) => /^\| `[a-z_]+` \|/.test(line));
+    assert.equal(rows.length, withSchema, `${name} structured-output table must list ${withSchema} tools`);
+  }
+});

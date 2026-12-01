@@ -630,7 +630,7 @@ manage_task_notifications {"action": "remove", "taskName": "Submit report", "rem
 
 ## 📤 Structured Output
 
-Eleven of the 26 tools return MCP `structuredContent` alongside their text, so a
+16 of the 26 tools return MCP `structuredContent` alongside their text, so a
 client can read stable IDs and per-item outcomes as data instead of parsing the
 rendered prose. The text is unchanged — both are returned, and a client that
 ignores structured output sees exactly what it saw before.
@@ -648,6 +648,11 @@ ignores structured output sees exactly what it saw before.
 | `batch_move_tasks` | `movedCount`, `unchangedCount`, `results[]` |
 | `batch_remove_items` | `removedCount`, `results[]` with cascade counts |
 | `batch_add_items` | `addedCount`, `failedCount`, `results[]` with a per-item `id` or `error` |
+| `add_omnifocus_task` | `taskId`, plus `removedSiblings`, `missingTags`, and the applied `repetition` |
+| `add_project` | `projectId`, plus `removedSiblings` and `missingTags` |
+| `create_project_from_outline` | `projectId`, `taskCount`, `items[]`, and `affectedPaths` |
+| `duplicate_task` | `newTaskId`, `name`, `childrenCount` |
+| `mark_projects_reviewed` | `reviewedAt`, `count`, `projects[]` |
 
 A `filter_tasks` response, abbreviated:
 
@@ -676,7 +681,8 @@ Two details worth knowing:
   `action` is the only field always present and the rest are optional. Read
   `action`, then the fields that action produces.
 
-The remaining 15 tools still return text only. `dump_database` is an export
+The remaining 10 tools still return text only. `dump_database` is an export
 format rather than a result you select from, `read_task_attachment` returns image
-content, and the rest are single-item writes whose text already states the ID
-they affected.
+content, and the rest are single-item edits or removals whose text already
+states the ID they affected. Every tool that creates an object returns its new
+ID as data.
