@@ -43,11 +43,12 @@ export async function handler(
       ],
     };
   } catch (err: unknown) {
+    const reason = err instanceof Error ? err.message : String(err);
     return {
       content: [
         {
           type: 'text' as const,
-          text: `Error generating report. Please ensure OmniFocus is running and try again.`,
+          text: `Error generating report: ${reason}. Please ensure OmniFocus is running and that automation permission is granted, then try again.`,
         },
       ],
       isError: true,
