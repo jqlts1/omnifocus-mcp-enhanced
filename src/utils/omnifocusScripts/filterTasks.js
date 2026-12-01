@@ -324,18 +324,48 @@
     filteredTasks.forEach((task) => { filteredIds[String(task.id.primaryKey)] = true; });
     const tasksById = {};
     flattenedTasks.forEach((task) => { tasksById[String(task.id.primaryKey)] = task; });
+    // Depth parsing mirrors omnifocusMcpSerializeTask, which renders the trees.
+    const expansionDepth = args.maxSubtaskDepth === undefined || args.maxSubtaskDepth === null
+      ? null
+      : Math.max(0, Math.floor(Number(args.maxSubtaskDepth)));
+
+    // Expanded trees hide completed and dropped children (hideCompleted=true).
+    function isVisibleChild(task) {
+      return task.taskStatus !== Task.Status.Completed && task.taskStatus !== Task.Status.Dropped;
+    }
+
+    // For each task, the matching top-level candidate whose expanded tree would
+    // contain it (top), its depth below that candidate, and whether every node
+    // on the way down is visible. A matching task is suppressed from pagination
+    // only when it really renders inside such a tree; otherwise it is its own
+    // top-level candidate, so depth limits never make a match disappear.
+    const placement = {};
+    function placementOf(task) {
+      const id = String(task.id.primaryKey);
+      if (placement[id]) return placement[id];
+      placement[id] = { top: null, depth: 0, visible: false }; // cycle guard
+      const parentId = parentTaskId(task);
+      const parentTask = parentId ? tasksById[parentId] : null;
+      const base = parentTask ? placementOf(parentTask) : { top: null, depth: 0, visible: false };
+      let info;
+      if (base.top) {
+        const depth = base.depth + 1;
+        const visible = base.visible && isVisibleChild(task);
+        const rendered = visible && (expansionDepth === null || depth <= expansionDepth);
+        info = filteredIds[id] && !rendered
+          ? { top: id, depth: 0, visible: true }
+          : { top: base.top, depth, visible };
+      } else {
+        info = filteredIds[id]
+          ? { top: id, depth: 0, visible: true }
+          : { top: null, depth: 0, visible: false };
+      }
+      placement[id] = info;
+      return info;
+    }
+
     const paginatedTasks = args.showSubtasks === true
-      ? filteredTasks.filter((task) => {
-          let parentId = parentTaskId(task);
-          const visited = {};
-          while (parentId && !visited[parentId]) {
-            visited[parentId] = true;
-            if (filteredIds[parentId]) return false;
-            const parentTask = tasksById[parentId];
-            parentId = parentTask ? parentTaskId(parentTask) : null;
-          }
-          return true;
-        })
+      ? filteredTasks.filter((task) => placementOf(task).top === String(task.id.primaryKey))
       : filteredTasks;
     // FNV-1a over UTF-16 code units; must match cursorValueHash in
     // filterTasksCursor.ts.
@@ -387,13 +417,36 @@
     const hasMore = pageWithLookahead.length > limit;
     const limitedTasks = pageWithLookahead.slice(0, limit);
 
-    const tasks = limitedTasks.map((task) => {
+    function serializePageTask(task) {
       const serialized = omnifocusMcpSerializeTask(task, args, true);
       serialized.completedDate = formatDate(task.completionDate);
       serialized.createdDate = formatDate(task.added);
       serialized.modifiedDate = formatDate(task.modified);
       return serialized;
-    });
+    }
+    const tasks = limitedTasks.map(serializePageTask);
+
+    // The response-wide node cap can cut a tree short. A suppressed match whose
+    // tree on this page was cut would otherwise appear on no page, so return it
+    // at the top level after the page's own tasks.
+    if (args.showSubtasks === true) {
+      const rendered = {};
+      const markRendered = (node) => {
+        rendered[String(node.id)] = true;
+        (node.children || []).forEach(markRendered);
+      };
+      tasks.forEach(markRendered);
+      const pageTops = {};
+      limitedTasks.forEach((task) => { pageTops[String(task.id.primaryKey)] = true; });
+      filteredTasks
+        .filter((task) => {
+          const id = String(task.id.primaryKey);
+          const top = placementOf(task).top;
+          return top !== id && pageTops[top] && !rendered[id];
+        })
+        .sort(compareTasks)
+        .forEach((task) => { tasks.push(serializePageTask(task)); });
+    }
     const lastTask = limitedTasks.length > 0 ? limitedTasks[limitedTasks.length - 1] : null;
 
     return JSON.stringify({

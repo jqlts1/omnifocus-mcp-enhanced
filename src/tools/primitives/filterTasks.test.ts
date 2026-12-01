@@ -391,6 +391,56 @@ test('filterTasks OmniJS keeps top-level page slots independent of expanded desc
   assert.deepEqual(Array.from(result.tasks[0].children, (item: any) => item.id), ['child']);
 });
 
+/** Every task id in a page, top-level and nested. */
+function allIds(tasks: any[]): string[] {
+  const ids: string[] = [];
+  const walk = (node: any) => {
+    ids.push(node.id);
+    Array.from(node.children || []).forEach(walk);
+  };
+  tasks.forEach(walk);
+  return ids;
+}
+
+// Regression: a matching child was dropped from pagination because its parent
+// matched, but maxSubtaskDepth: 0 kept it out of the parent's tree, so it
+// appeared on no page.
+test('filterTasks OmniJS keeps a matching child that the depth limit does not render', () => {
+  const child = task('child', { name: 'Child' });
+  const parent = task('parent', { name: 'Alpha', children: [child] });
+  const result = runFilter([parent, child], {
+    sortBy: 'name', showSubtasks: true, maxSubtaskDepth: 0,
+  }, NOW);
+  assert.deepEqual(result.tasks.map((item: any) => item.id), ['parent', 'child']);
+  assert.deepEqual(allIds(result.tasks).sort(), ['child', 'parent']);
+});
+
+test('filterTasks OmniJS keeps a matching grandchild below the depth limit', () => {
+  const grandchild = task('grandchild', { name: 'Match grandchild' });
+  const middle = task('middle', { name: 'Other', children: [grandchild] });
+  const parent = task('parent', { name: 'Match parent', children: [middle] });
+  const result = runFilter([parent, middle, grandchild], {
+    sortBy: 'name', search: 'Match', showSubtasks: true, maxSubtaskDepth: 1,
+  }, NOW);
+  assert.deepEqual(result.tasks.map((item: any) => item.id).sort(), ['grandchild', 'parent']);
+  assert.equal(allIds(result.tasks).filter((id) => id === 'grandchild').length, 1);
+});
+
+test('filterTasks OmniJS returns matches the expansion node cap cut from a tree', () => {
+  const children = Array.from({ length: 503 }, (_, index) =>
+    task(`c${String(index).padStart(3, '0')}`, { name: `Child ${String(index).padStart(3, '0')}` }));
+  const parent = task('parent', { name: 'Alpha', children });
+  const result = runFilter([parent, ...children], {
+    sortBy: 'name', limit: 1, showSubtasks: true,
+  }, NOW);
+  const ids = allIds(result.tasks);
+  // Each match appears exactly once on this page, rendered or recovered.
+  assert.equal(new Set(ids).size, ids.length);
+  assert.equal(ids.length, 504);
+  assert.equal(result.tasks[0].id, 'parent');
+  assert.equal(result.tasks[0].childrenTruncated, true);
+});
+
 test('filterTasks countOnly uses the identical predicate and returns status aggregates', () => {
   const tasks = [
     task('one', { note: 'has note', status: STATUS.Available }),
