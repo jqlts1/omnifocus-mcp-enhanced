@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 
 import { executeOmniFocusScript } from '../../utils/scriptExecution.js';
 import { getTaskById } from './getTaskById.js';
-import { TaskAttachmentInfo, selectTaskAttachment } from './taskAttachments.js';
+import { TaskAttachmentInfo, normalizeEmbeddedAttachment, selectTaskAttachment } from './taskAttachments.js';
 
 export interface ReadTaskAttachmentParams {
   taskId?: string;
@@ -27,6 +27,11 @@ export interface ReadTaskAttachmentResult {
 
 interface EmbeddedAttachmentScriptResult {
   success: boolean;
+  /** The wrapper the script actually read, resolved in the same evaluation. */
+  attachment?: {
+    id?: string;
+    name?: string;
+  };
   content?: {
     base64?: string;
   };
@@ -100,32 +105,64 @@ async function readLinkedAttachment(attachment: TaskAttachmentInfo): Promise<Rea
 }
 
 /**
- * Arguments for the embedded reader. The task and attachment are already
- * resolved here, so the script receives only their canonical ids: re-running
- * the caller's selectors in OmniJS (case-sensitive names, different precedence)
- * could pick a different attachment and return its bytes with this one's
- * metadata.
+ * Arguments for the embedded reader: the canonical task id plus the caller's
+ * own selector. An embedded attachment id is only its array position, so
+ * passing the position resolved during the metadata lookup could read a
+ * different wrapper if an earlier attachment was removed in between. The
+ * reader instead resolves the selector and reads the bytes in one OmniJS
+ * evaluation, with the same rules as selectTaskAttachment (an id wins; names
+ * are trimmed and case-insensitive).
  */
 export function embeddedAttachmentScriptArgs(
   taskId: string,
-  attachment: TaskAttachmentInfo
-): { taskId: string; attachmentId: string } {
-  return { taskId, attachmentId: attachment.id };
+  selector: { attachmentId?: string; attachmentName?: string }
+): { taskId: string; attachmentId?: string; attachmentName?: string } {
+  return selector.attachmentId
+    ? { taskId, attachmentId: selector.attachmentId }
+    : { taskId, attachmentName: selector.attachmentName };
 }
 
-async function readEmbeddedAttachment(
+/**
+ * Build the returned metadata from the wrapper the script actually read, so the
+ * bytes and the name/MIME type always describe the same attachment. Size from
+ * the earlier lookup is kept only when it still describes that wrapper.
+ */
+export function embeddedAttachmentFromScript(
+  scriptResult: EmbeddedAttachmentScriptResult,
+  lookedUp: TaskAttachmentInfo
+): TaskAttachmentInfo | null {
+  const read = scriptResult.attachment;
+  if (!read || !read.id || !read.name) return null;
+  const attachment = normalizeEmbeddedAttachment({ id: read.id, name: read.name }, 0);
+  if (attachment.id === lookedUp.id && attachment.name === lookedUp.name) {
+    attachment.sizeBytes = lookedUp.sizeBytes;
+  }
+  return attachment;
+}
+
+export async function readEmbeddedAttachment(
   taskId: string,
-  attachment: TaskAttachmentInfo
+  lookedUp: TaskAttachmentInfo,
+  selector: { attachmentId?: string; attachmentName?: string },
+  runScript: (scriptPath: string, args?: any) => Promise<any> = executeOmniFocusScript
 ): Promise<ReadTaskAttachmentResult> {
-  const scriptResult = await executeOmniFocusScript(
+  const scriptResult = await runScript(
     '@readTaskAttachment.js',
-    embeddedAttachmentScriptArgs(taskId, attachment)
+    embeddedAttachmentScriptArgs(taskId, selector)
   ) as EmbeddedAttachmentScriptResult;
 
   if (!scriptResult.success || !scriptResult.content?.base64) {
     return {
       success: false,
       error: scriptResult.error || 'Embedded attachment content could not be read'
+    };
+  }
+
+  const attachment = embeddedAttachmentFromScript(scriptResult, lookedUp);
+  if (!attachment) {
+    return {
+      success: false,
+      error: 'Embedded attachment could not be identified; the selection may have changed. Retry the read.'
     };
   }
 
@@ -177,5 +214,8 @@ export async function readTaskAttachment(
     return readLinkedAttachment(attachment);
   }
 
-  return readEmbeddedAttachment(taskResult.task.id, attachment);
+  return readEmbeddedAttachment(taskResult.task.id, attachment, {
+    attachmentId: params.attachmentId,
+    attachmentName: params.attachmentName
+  });
 }

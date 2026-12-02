@@ -5,6 +5,7 @@ import vm from 'node:vm';
 
 import {
   embeddedAttachmentScriptArgs,
+  readEmbeddedAttachment,
   resolveLinkedAttachmentPath,
 } from './readTaskAttachment.js';
 import type { TaskAttachmentInfo } from './taskAttachments.js';
@@ -45,15 +46,60 @@ function runEmbeddedReader(
   return JSON.parse(String(raw));
 }
 
-// Regression: the primitive selected the attachment (case-insensitive name,
-// id wins), then re-ran the raw selectors in OmniJS (case-sensitive name, id or
-// name wins), so the bytes could come from a different attachment than the
-// metadata. The reader now receives only the resolved canonical ids.
-test('embeddedAttachmentScriptArgs passes only the resolved task and attachment ids', () => {
+// The reader receives the canonical task id and the caller's own selector, so
+// it resolves and reads the wrapper in a single OmniJS evaluation. An id wins
+// over a name, as in selectTaskAttachment.
+test('embeddedAttachmentScriptArgs passes the canonical task id and the caller selector', () => {
   assert.deepEqual(
-    embeddedAttachmentScriptArgs('task-1', embeddedAttachment('embedded-2', 'Invoice.pdf')),
+    embeddedAttachmentScriptArgs('task-1', { attachmentId: 'embedded-2', attachmentName: 'a.pdf' }),
     { taskId: 'task-1', attachmentId: 'embedded-2' },
   );
+  assert.deepEqual(
+    embeddedAttachmentScriptArgs('task-1', { attachmentName: 'Invoice.pdf' }),
+    { taskId: 'task-1', attachmentName: 'Invoice.pdf' },
+  );
+});
+
+// Regression: an embedded id is an array position. The primitive resolved
+// "invoice.pdf" to embedded-2 during the metadata lookup, then asked the reader
+// for embedded-2. If an earlier attachment was removed in between, the reader
+// returned the next file's bytes under Invoice.pdf's name and MIME type.
+test('readEmbeddedAttachment returns bytes and metadata from the same wrapper after a shift', async () => {
+  const lookedUp = embeddedAttachment('embedded-2', 'Invoice.pdf');
+  // a.pdf was removed after the lookup, so Invoice.pdf is now the first wrapper.
+  const runScript = async (_path: string, args: Record<string, unknown>) =>
+    runEmbeddedReader(args, ['Invoice.pdf', 'c.png']);
+
+  const result = await readEmbeddedAttachment('task-1', lookedUp, { attachmentName: 'invoice.pdf' }, runScript);
+
+  assert.equal(result.success, true);
+  assert.equal(result.content?.base64, 'bytes-of-Invoice.pdf');
+  assert.equal(result.attachment?.name, 'Invoice.pdf');
+  assert.equal(result.attachment?.id, 'embedded-1');
+  assert.equal(result.attachment?.mimeType, 'application/pdf');
+});
+
+test('readEmbeddedAttachment describes the wrapper it read when an id now points elsewhere', async () => {
+  const lookedUp = embeddedAttachment('embedded-2', 'Invoice.pdf');
+  const runScript = async (_path: string, args: Record<string, unknown>) =>
+    runEmbeddedReader(args, ['Invoice.pdf', 'c.png']);
+
+  const result = await readEmbeddedAttachment('task-1', lookedUp, { attachmentId: 'embedded-2' }, runScript);
+
+  assert.equal(result.success, true);
+  assert.equal(result.content?.base64, 'bytes-of-c.png');
+  assert.equal(result.attachment?.name, 'c.png');
+  assert.equal(result.attachment?.mimeType, 'image/png');
+});
+
+test('readEmbeddedAttachment fails when the reader does not identify the wrapper', async () => {
+  const lookedUp = embeddedAttachment('embedded-1', 'Invoice.pdf');
+  const runScript = async () => ({ success: true, content: { base64: 'xyz' } });
+
+  const result = await readEmbeddedAttachment('task-1', lookedUp, { attachmentName: 'Invoice.pdf' }, runScript);
+
+  assert.equal(result.success, false);
+  assert.match(result.error || '', /could not be identified/);
 });
 
 test('embedded reader treats an attachment id as the only selector', () => {
