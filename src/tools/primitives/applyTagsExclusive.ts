@@ -67,7 +67,11 @@ export async function findAmbiguousTagNames(
   if (!result || result.success === false) {
     return `Could not check tag names: ${result?.error || 'unknown error'}`;
   }
-  const ambiguous: string[] = Array.isArray(result.ambiguous) ? result.ambiguous : [];
+  // Fail closed: a reply without an ambiguity list is not proof the names are safe.
+  if (!Array.isArray(result.ambiguous)) {
+    return 'Could not check tag names: unexpected response from OmniFocus';
+  }
+  const ambiguous: string[] = result.ambiguous;
   return ambiguous.length > 0 ? ambiguous.join('; ') : null;
 }
 

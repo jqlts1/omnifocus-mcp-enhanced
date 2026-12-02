@@ -46,11 +46,17 @@ function tagFindById(id) {
  * Resolve a tag name to exactly one tag. Returns { tag } (tag is null when no
  * tag has the name) or { error } when several tags share it, so a write never
  * lands on whichever duplicate happens to come first.
+ *
+ * Names compare case-insensitively, because the AppleScript add and edit paths
+ * (`name = "..."`) ignore case by default. An exact-match check would let
+ * "high" pass as unambiguous while AppleScript attached whichever "High" it
+ * found first.
  */
 function tagResolveUniqueByName(name) {
   if (typeof flattenedTags !== 'undefined' && typeof flattenedTags.length === 'number') {
+    const wanted = String(name).toLowerCase();
     const matches = tagToArray(flattenedTags).filter(function (tagObj) {
-      return tagObj && tagObj.name === name;
+      return tagObj && typeof tagObj.name === 'string' && tagObj.name.toLowerCase() === wanted;
     });
     if (matches.length > 1) {
       return {

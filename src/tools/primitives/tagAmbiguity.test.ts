@@ -126,3 +126,46 @@ test('a failed exclusive tag pass is surfaced as an error by every caller', asyn
     assert.match(edit.error || '', /Edited task-1, but applying its tags failed/, field);
   }
 });
+
+// Regression: the pre-check compared names exactly, but AppleScript `name = "..."`
+// ignores case, so "high" passed the check and AppleScript attached whichever
+// "High" it found first.
+test('checkTagNames script compares names case-insensitively like AppleScript', () => {
+  const dir = new URL('../../utils/omnifocusScripts/', import.meta.url);
+  const source =
+    readFileSync(new URL('tagAssignmentHelpers.js', dir), 'utf8') +
+    '\n' +
+    readFileSync(new URL('checkTagNames.js', dir), 'utf8');
+  const run = (tags: Array<{ id: { primaryKey: string }; name: string }>, tagNames: string[]) => {
+    const flattenedTags = Object.assign(tags.slice(), {
+      byName: (name: string) => tags.find((t) => t.name === name) || null,
+    });
+    return JSON.parse(String(vm.runInNewContext(source, {
+      injectedArgs: { tagNames },
+      flattenedTags,
+      JSON,
+      String,
+      Array,
+    })));
+  };
+
+  const twoHighs = [
+    { id: { primaryKey: 'energy-high' }, name: 'High' },
+    { id: { primaryKey: 'priority-high' }, name: 'High' },
+  ];
+  assert.equal(run(twoHighs, ['high']).ambiguous.length, 1);
+
+  // Names that differ only by case are also ambiguous to AppleScript.
+  const caseVariants = [
+    { id: { primaryKey: 'a' }, name: 'Urgent' },
+    { id: { primaryKey: 'b' }, name: 'urgent' },
+  ];
+  assert.equal(run(caseVariants, ['Urgent']).ambiguous.length, 1);
+
+  assert.deepEqual(run([{ id: { primaryKey: 'c' }, name: 'Home' }], ['home']).ambiguous, []);
+});
+
+test('findAmbiguousTagNames fails closed when the reply has no ambiguity list', async () => {
+  const error = await findAmbiguousTagNames(['High'], async () => ({ success: true }));
+  assert.match(error || '', /Could not check tag names: unexpected response/);
+});
