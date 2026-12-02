@@ -160,12 +160,25 @@ export async function handler(
         },
       };
     } else {
-      // Batch operation failed completely
+      // Every item failed. Report each item's reason; the overall error is only
+      // set when the batch failed before producing per-item results.
+      const itemFailures = result.results
+        .map((item, index) => {
+          const requested = args.items[index];
+          const label = requested
+            ? `${requested.type}: "${requested.name}"`
+            : `item ${index + 1}`;
+          return `- ${label} - Error: ${item.error || 'Unknown error'}`;
+        })
+        .join('\n');
+      const text = itemFailures
+        ? `Failed to add any of the ${result.results.length} items:\n${itemFailures}`
+        : `Failed to process batch operation: ${result.error || 'Unknown error'}`;
       return {
         content: [
           {
             type: 'text' as const,
-            text: `Failed to process batch operation: ${result.error}`,
+            text,
           },
         ],
         isError: true,
