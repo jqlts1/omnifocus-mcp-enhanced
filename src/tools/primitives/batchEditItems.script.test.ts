@@ -955,3 +955,48 @@ test('batch edit script dry run leaves a project review interval untouched', () 
   assert.equal(run.result.dryRun, true);
   assert.deepEqual(projectSnapshotOf(run.projects), run.projectsBefore);
 });
+
+/** Run `fn` with the process time zone forced, so date assertions do not depend on the machine. */
+function withTimeZone<T>(timeZone: string, fn: () => T): T {
+  const previous = process.env.TZ;
+  process.env.TZ = timeZone;
+  try {
+    return fn();
+  } finally {
+    if (previous === undefined) delete process.env.TZ;
+    else process.env.TZ = previous;
+  }
+}
+
+// Regression: a date-only value was parsed as UTC midnight, so in Vancouver a
+// due date of 2026-08-01 was written as July 31 and verified against itself.
+test('batch edit script writes a date-only value as a local calendar date', () => {
+  withTimeZone('America/Vancouver', () => {
+    const run = runScript({ items: [{ taskId: 'task-1', dueDate: '2026-08-01' }] });
+
+    assert.equal(run.result.success, true, run.result.error);
+    const due = run.tasks[0].dueDate;
+    assert.ok(due);
+    assert.equal(due.getFullYear(), 2026);
+    assert.equal(due.getMonth(), 7);
+    assert.equal(due.getDate(), 1);
+    assert.equal(due.getHours(), 0);
+  });
+});
+
+test('batch edit script keeps the exact instant of a timestamp with an offset', () => {
+  withTimeZone('America/Vancouver', () => {
+    const run = runScript({ items: [{ taskId: 'task-1', dueDate: '2026-08-01T00:30:00Z' }] });
+
+    assert.equal(run.result.success, true, run.result.error);
+    assert.equal(run.tasks[0].dueDate?.toISOString(), '2026-08-01T00:30:00.000Z');
+  });
+});
+
+test('batch edit script rejects an impossible calendar date before writing', () => {
+  const run = runScript({ items: [{ taskId: 'task-1', dueDate: '2026-02-31' }] });
+
+  assert.equal(run.result.success, false);
+  assert.match(run.result.error || '', /dueDate is not a valid date: 2026-02-31/);
+  assert.deepEqual(snapshotOf(run.tasks), run.before);
+});

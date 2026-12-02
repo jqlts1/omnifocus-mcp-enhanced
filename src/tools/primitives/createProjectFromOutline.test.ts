@@ -538,6 +538,64 @@ test('project outline rolls back when the applied repetition disagrees', () => {
   assert.equal(run.flattenedProjects.length, 0);
 });
 
+/** Run `fn` with the process time zone forced, so date assertions do not depend on the machine. */
+function withTimeZone<T>(timeZone: string, fn: () => T): T {
+  const previous = process.env.TZ;
+  process.env.TZ = timeZone;
+  try {
+    return fn();
+  } finally {
+    if (previous === undefined) delete process.env.TZ;
+    else process.env.TZ = previous;
+  }
+}
+
+// Regression: a date-only value was parsed as UTC midnight, so in Vancouver a
+// task planned for 2026-08-01 was written on July 31 and still verified.
+test('project outline writes date-only values as local calendar dates', () => {
+  withTimeZone('America/Vancouver', () => {
+    const run = runOutline({
+      name: 'Project',
+      dueDate: '2026-08-01',
+      tasks: [{ name: 'Child', plannedDate: '2026-08-01', deferDate: '2026-07-31' }],
+    });
+
+    assert.equal(run.result.success, true, run.result.error);
+    const project = run.flattenedProjects[0];
+    const child = run.flattenedTasks.find((item) => item.name === 'Child');
+    assert.ok(child);
+    for (const [value, day] of [
+      [project.dueDate, 1],
+      [child.plannedDate, 1],
+      [child.deferDate, 31],
+    ] as const) {
+      assert.ok(value);
+      assert.equal(value.getDate(), day);
+      assert.equal(value.getHours(), 0);
+    }
+    assert.equal(child.plannedDate?.getMonth(), 7);
+  });
+});
+
+test('project outline keeps the exact instant of a timestamp with an offset', () => {
+  withTimeZone('America/Vancouver', () => {
+    const run = runOutline({
+      name: 'Project',
+      tasks: [{ name: 'Child', dueDate: '2026-08-01T00:30:00Z' }],
+    });
+
+    assert.equal(run.result.success, true, run.result.error);
+    const child = run.flattenedTasks.find((item) => item.name === 'Child');
+    assert.equal(child?.dueDate?.toISOString(), '2026-08-01T00:30:00.000Z');
+  });
+});
+
+test('project outline rejects an impossible calendar date before writing', () => {
+  const run = runOutline({ name: 'Project', tasks: [{ name: 'Child', dueDate: '2026-02-31' }] });
+  assert.equal(run.result.success, false);
+  assert.equal(run.flattenedProjects.length, 0);
+});
+
 test('project outline rejects an invalid repetition rule before writing', () => {
   assert.throws(
     () =>

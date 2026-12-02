@@ -121,9 +121,25 @@
     return mismatches;
   }
 
+  // A bare YYYY-MM-DD is a calendar date in the user's zone. new Date() reads
+  // it as UTC midnight, which lands on the previous day west of Greenwich.
+  // Timestamps keep their exact instant.
+  function parseDateInput(value) {
+    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value).trim());
+    if (!match) return new Date(value);
+    const year = Number(match[1]);
+    const month = Number(match[2]) - 1;
+    const day = Number(match[3]);
+    const date = new Date(year, month, day);
+    if (date.getFullYear() !== year || date.getMonth() !== month || date.getDate() !== day) {
+      return new Date(NaN);
+    }
+    return date;
+  }
+
   function dateValue(value, path, field) {
     if (value === undefined || value === null) return null;
-    const date = new Date(value);
+    const date = parseDateInput(value);
     if (Number.isNaN(date.getTime())) {
       throw new Error(`${path}: ${field} must be a valid ISO date`);
     }
@@ -132,7 +148,7 @@
 
   function normalizeExpectedDate(value) {
     if (value === undefined || value === null) return null;
-    return new Date(value).toISOString();
+    return parseDateInput(value).toISOString();
   }
 
   function normalizeActualDate(value) {
