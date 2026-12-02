@@ -117,6 +117,42 @@ test('formatCompactReport hideRecurringDuplicates toggles completed copies of an
   assert.match(shown, /Weekly review #compl/);
 });
 
+// Regression: a completed one-off task was hidden as a "recurring duplicate"
+// whenever an open repeating task with the same name shared its project and
+// parent. Only a closed copy that repeats with the same rule is a duplicate.
+test('formatCompactReport keeps a completed one-off task that shares a repeating task name', () => {
+  const base = {
+    projectId: null,
+    parentId: null,
+    childIds: [],
+    flagged: false,
+    dueDate: null,
+    deferDate: null,
+    plannedDate: null,
+    estimatedMinutes: null,
+    tagNames: [],
+  };
+  const database = {
+    exportDate: '2026-02-12T00:00:00.000Z',
+    tasks: [
+      { ...base, id: 'open', name: 'Pay rent', completed: false, taskStatus: 'Available', isRepeating: true, repetitionRule: 'FREQ=MONTHLY' },
+      { ...base, id: 'copy', name: 'Pay rent', completed: true, taskStatus: 'Completed', isRepeating: true, repetitionRule: 'FREQ=MONTHLY' },
+      { ...base, id: 'one-off', name: 'Pay rent', completed: true, taskStatus: 'Completed', isRepeating: false, repetitionRule: null },
+      { ...base, id: 'other-rule', name: 'Pay rent', completed: true, taskStatus: 'Dropped', isRepeating: true, repetitionRule: 'FREQ=WEEKLY' },
+    ],
+    projects: {},
+    folders: {},
+    tags: {},
+  };
+
+  const output = formatCompactReport(database, { hideCompleted: false, hideRecurringDuplicates: true });
+  // Only the closed copy from the same monthly series is hidden; the open task,
+  // the one-off, and the copy from a different series remain.
+  assert.equal((output.match(/Pay rent/g) || []).length, 3);
+  assert.equal((output.match(/Pay rent #compl/g) || []).length, 1);
+  assert.equal((output.match(/Pay rent #drop/g) || []).length, 1);
+});
+
 test('formatCompactReport includes planned date marker for tasks', () => {
   assert.equal(typeof formatCompactReport, 'function');
   const plannedDate = '2026-02-20T12:00:00.000Z';

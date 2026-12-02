@@ -94,25 +94,28 @@ Status: #next #avail #block #due #over #compl #drop\n\n`;
   const tagPrefixMap = computeMinimumUniquePrefixes(allTagNames);
 
   // Completing a repeating task leaves a completed copy next to the still-open
-  // task. hideRecurringDuplicates hides those closed copies when the repeating
-  // task with the same name is still open in the same place.
+  // task, and that copy keeps the repetition rule. hideRecurringDuplicates hides
+  // a closed task only with that evidence: it repeats itself, with the same rule
+  // as an open repeating task of the same name in the same place. A one-off task
+  // that merely shares the name and placement stays visible.
   const isClosedTask = (task: any) =>
     Boolean(
       task.completed ||
         task.taskStatus === 'Completed' ||
         task.taskStatus === 'Dropped',
     );
-  const placementKey = (task: any) =>
-    `${task.projectId || ''}\u0000${task.parentId || ''}\u0000${task.name}`;
+  const seriesKey = (task: any) =>
+    `${task.projectId || ''}\u0000${task.parentId || ''}\u0000${task.name}\u0000${task.repetitionRule || ''}`;
   const openRecurringKeys = new Set(
     database.tasks
       .filter((task: any) => task.isRepeating && !isClosedTask(task))
-      .map(placementKey),
+      .map(seriesKey),
   );
   const isRecurringDuplicate = (task: any) =>
     hideRecurringDuplicates &&
     isClosedTask(task) &&
-    openRecurringKeys.has(placementKey(task));
+    Boolean(task.isRepeating) &&
+    openRecurringKeys.has(seriesKey(task));
 
   // Function to get folder hierarchy path
   function getFolderPath(folderId: string): string[] {
