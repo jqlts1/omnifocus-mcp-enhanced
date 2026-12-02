@@ -178,3 +178,20 @@ test('cookbooks name exactly the text-only tools', () => {
     assert.doesNotMatch(paragraph, /Every tool that creates an object|所有创建对象的工具/);
   }
 });
+
+// The text-only paragraph used to claim every single-item write states the ID
+// it affected; only append_to_note does. Keep the docs to what the text says.
+test('cookbooks do not promise IDs in single-item write text', () => {
+  for (const name of ['docs/cookbook.md', 'docs/cookbook.zh.md']) {
+    const doc = readDoc(name);
+    assert.doesNotMatch(doc, /whose text states the ID they\s+affected/, name);
+    assert.doesNotMatch(doc, /其文本写明了受影响的 ID/, name);
+  }
+});
+
+// batch_add_items reports items that exist after a later step failed; the
+// payload table must list the fields that carry that.
+test('cookbooks document the batch_add_items created fields', () => {
+  assert.match(readDoc('docs/cookbook.md'), /\| `batch_add_items` \| `addedCount`, `createdCount`, `failedCount`/);
+  assert.match(readDoc('docs/cookbook.zh.md'), /\| `batch_add_items` \| `addedCount`、`createdCount`、`failedCount`/);
+});

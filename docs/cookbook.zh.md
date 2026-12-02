@@ -515,7 +515,7 @@ get_tasks {
 | `batch_complete_tasks` | `items[]`（含状态、完成时间、重复任务新生成的实例） |
 | `batch_move_tasks` | `movedCount`、`unchangedCount`、`results[]` |
 | `batch_remove_items` | `removedCount`、`results[]`（含级联删除计数） |
-| `batch_add_items` | `addedCount`、`failedCount`、`results[]`（每项带 `id` 或 `error`） |
+| `batch_add_items` | `addedCount`、`createdCount`、`failedCount`、`results[]`（每项带 `created` 标记；条目已存在时带 `id`，包括后续步骤失败的情况；以及 `error`） |
 | `add_omnifocus_task` | `taskId`，另有 `removedSiblings`、`missingTags` 和已应用的 `repetition` |
 | `add_project` | `projectId`，另有 `removedSiblings` 和 `missingTags` |
 | `create_project_from_outline` | `projectId`、`taskCount`、`items[]`、`affectedPaths` |
@@ -544,4 +544,4 @@ get_tasks {
 - **失败不带结构化内容。** 调用失败时返回 `isError: true` 和纯文本。MCP SDK 对错误结果豁免输出校验，所以没有任何 schema 描述错误形状——先读 `isError`。
 - **混合操作的工具以 `action` 为键。** `manage_folders` 和 `manage_tags` 路由五个 action，返回的东西确实不同，所以只有 `action` 一定存在，其余都是可选的。先读 `action`，再读该 action 产出的字段。
 
-其余 10 个工具仍然只返回文本。`dump_database` 是导出格式而不是供你挑选的结果，`read_task_attachment` 返回的是图片内容，`get_task_by_id` 是单任务读取，`manage_perspectives` 和 `manage_task_notifications`（包括其 `add` 操作）以文本报告结果。其余（`edit_item`、`move_task`、`remove_item`、`append_to_note`、`set_repetition_rule`）是单条写入，其文本写明了受影响的 ID。
+其余 10 个工具仍然只返回文本。`dump_database` 是导出格式而不是供你挑选的结果，`read_task_attachment` 返回的是图片内容，`get_task_by_id` 是单任务读取，`manage_perspectives` 和 `manage_task_notifications`（包括其 `add` 操作）以文本报告结果。其余是单条写入，以文本确认结果：`append_to_note` 包含条目 ID，`edit_item`、`move_task` 和 `remove_item` 写明条目名称，`set_repetition_rule` 报告设置或清除的规则。

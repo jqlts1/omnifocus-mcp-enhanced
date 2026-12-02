@@ -647,7 +647,7 @@ ignores structured output sees exactly what it saw before.
 | `batch_complete_tasks` | `items[]` with status, completion date, and any generated repeating instance |
 | `batch_move_tasks` | `movedCount`, `unchangedCount`, `results[]` |
 | `batch_remove_items` | `removedCount`, `results[]` with cascade counts |
-| `batch_add_items` | `addedCount`, `failedCount`, `results[]` with a per-item `id` or `error` |
+| `batch_add_items` | `addedCount`, `createdCount`, `failedCount`, `results[]` with a per-item `created` flag, the `id` whenever the item exists (including when a later step failed), and any `error` |
 | `add_omnifocus_task` | `taskId`, plus `removedSiblings`, `missingTags`, and the applied `repetition` |
 | `add_project` | `projectId`, plus `removedSiblings` and `missingTags` |
 | `create_project_from_outline` | `projectId`, `taskCount`, `items[]`, and `affectedPaths` |
@@ -685,6 +685,6 @@ The remaining 10 tools still return text only. `dump_database` is an export
 format rather than a result you select from, `read_task_attachment` returns image
 content, `get_task_by_id` is a single-task read, and `manage_perspectives` and
 `manage_task_notifications` (including its `add` action) report in text. The
-rest (`edit_item`, `move_task`, `remove_item`, `append_to_note`,
-`set_repetition_rule`) are single-item writes whose text states the ID they
-affected.
+rest are single-item writes that confirm in text: `append_to_note` includes the
+item's ID, `edit_item`, `move_task` and `remove_item` name the item, and
+`set_repetition_rule` reports the rule it set or cleared.
