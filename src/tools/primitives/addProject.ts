@@ -1,7 +1,7 @@
 import { appleScriptDateCode } from '../../utils/dateFormatter.js';
 import { buildAppleScriptJsonHelpers } from '../../utils/appleScriptJson.js';
 import { escapeAppleScriptString } from '../../utils/appleScriptString.js';
-import { tagWriteDependencies, type TagWriteDependencies } from './applyTagsExclusive.js';
+import { runExclusivePass, tagWriteDependencies, type TagWriteDependencies } from './applyTagsExclusive.js';
 
 // Interface for project creation parameters
 export interface AddProjectParams {
@@ -161,7 +161,7 @@ export async function addProject(
 
       // If tags were applied and exclusivity is enabled, enforce mutually exclusive groups.
       if (projectId && tags.length > 0 && exclusiveTags) {
-        const exclusivityResult = await deps.applyTagsExclusive(projectId, tags, 'add');
+        const exclusivityResult = await runExclusivePass(deps.applyTagsExclusive, projectId, tags, 'add');
         if (exclusivityResult.success === false) {
           return {
             success: false,

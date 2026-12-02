@@ -1,7 +1,7 @@
 import { buildAppleScriptJsonHelpers } from '../../utils/appleScriptJson.js';
 import { appleScriptDateCode } from '../../utils/dateFormatter.js';
 import { escapeAppleScriptString } from '../../utils/appleScriptString.js';
-import { tagWriteDependencies, type TagWriteDependencies } from './applyTagsExclusive.js';
+import { runExclusivePass, tagWriteDependencies, type TagWriteDependencies } from './applyTagsExclusive.js';
 
 // Status options for tasks and projects
 type TaskStatus = 'incomplete' | 'completed' | 'dropped';
@@ -595,7 +595,7 @@ export async function editItem(params: EditItemParams, overrides: Partial<TagWri
       // Enforce mutually exclusive tag groups when tags were added or replaced.
       if (itemId && exclusiveTags && params.itemType === 'task') {
         if (params.replaceTags && params.replaceTags.length > 0) {
-          const exclusivityResult = await deps.applyTagsExclusive(itemId, params.replaceTags, 'replace');
+          const exclusivityResult = await runExclusivePass(deps.applyTagsExclusive, itemId, params.replaceTags, 'replace');
           if (exclusivityResult.success === false) {
             return {
               success: false,
@@ -613,7 +613,7 @@ export async function editItem(params: EditItemParams, overrides: Partial<TagWri
         }
 
         if (params.addTags && params.addTags.length > 0) {
-          const exclusivityResult = await deps.applyTagsExclusive(itemId, params.addTags, 'add');
+          const exclusivityResult = await runExclusivePass(deps.applyTagsExclusive, itemId, params.addTags, 'add');
           if (exclusivityResult.success === false) {
             return {
               success: false,

@@ -246,3 +246,52 @@ test('edit_item does not precheck tag fields on a project edit', async () => {
   assert.equal(result.success, true, result.error);
   assert.equal(checked, 0);
 });
+
+// Regression: a rejected exclusive pass (e.g. an osascript process failure)
+// fell into the parse-error handler, which discarded the created id, so a
+// batch could report nothing created and invite a duplicate retry.
+test('a rejected exclusive tag pass keeps the created id in every caller', async () => {
+  const rejecting = { applyTagsExclusive: async () => { throw new Error('osascript exited 1'); } };
+
+  const { deps: taskDeps } = recordingDeps(rejecting);
+  const task = await addOmniFocusTask({ name: 'x', tags: ['Low'] }, taskDeps);
+  assert.equal(task.success, false);
+  assert.equal(task.created, true);
+  assert.equal(task.taskId, 'task-1');
+  assert.match(task.error || '', /osascript exited 1/);
+
+  const { deps: projectDeps } = recordingDeps(rejecting);
+  const project = await addProject({ name: 'x', tags: ['Low'] }, projectDeps);
+  assert.equal(project.created, true);
+  assert.equal(project.projectId, 'project-1');
+
+  const { deps: editDeps } = recordingDeps(rejecting);
+  const edit = await editItem({ itemType: 'task', id: 'task-1', addTags: ['Low'] }, editDeps);
+  assert.equal(edit.success, false);
+  assert.match(edit.error || '', /Edited task-1, but applying its tags failed: osascript exited 1/);
+});
+
+// Regression: when the tag step failed, the early return skipped the confirmed
+// repetition, leaving a one-off task and an error that never mentioned it.
+test('add_omnifocus_task still applies the confirmed repetition when the tag step fails', async () => {
+  let ruleWrites = 0;
+  const { deps } = recordingDeps({
+    applyTagsExclusive: async () => ({ success: false, error: 'denied' }),
+  });
+  const result = await addOmniFocusTask(
+    { name: 'Weekly review', tags: ['Low'], repetition: { ruleString: 'FREQ=WEEKLY' } },
+    {
+      ...deps,
+      setRepetitionRule: async () => {
+        ruleWrites += 1;
+        return { success: true, ruleString: 'FREQ=WEEKLY', scheduleType: 'REGULARLY', anchorDateKey: 'DUE', catchUpAutomatically: false, nextOccurrence: null };
+      },
+      removeItem: async () => ({ success: true }),
+    } as never,
+  );
+  assert.equal(ruleWrites, 1);
+  assert.equal(result.success, false);
+  assert.equal(result.created, true);
+  assert.equal(result.repetition?.ruleString, 'FREQ=WEEKLY');
+  assert.match(result.error || '', /with its repetition rule, but applying its tags failed: denied/);
+});

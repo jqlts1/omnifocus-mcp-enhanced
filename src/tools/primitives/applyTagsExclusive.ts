@@ -87,6 +87,25 @@ export async function findAmbiguousTagNames(
 }
 
 /**
+ * Run the exclusive tag pass after an item was written, turning a rejection
+ * (for example an osascript process failure) into an ordinary failure result.
+ * A rejection escaping into the caller's parse-error handling would drop the
+ * id of an item that already exists.
+ */
+export async function runExclusivePass(
+  apply: typeof applyTagsExclusive,
+  itemId: string,
+  tagNames: string[],
+  mode: 'add' | 'replace',
+): Promise<ApplyTagsExclusiveResult> {
+  try {
+    return await apply(itemId, tagNames, mode);
+  } catch (error) {
+    return { success: false, error: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+/**
  * What the AppleScript add/edit primitives need to write tags. Injectable so
  * tests can exercise the real primitives without touching OmniFocus.
  */

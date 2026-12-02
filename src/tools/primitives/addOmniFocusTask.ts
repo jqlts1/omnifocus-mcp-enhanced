@@ -1,7 +1,7 @@
 import { appleScriptDateCode } from '../../utils/dateFormatter.js';
 import { buildAppleScriptJsonHelpers } from '../../utils/appleScriptJson.js';
 import { escapeAppleScriptString } from '../../utils/appleScriptString.js';
-import { tagWriteDependencies, type TagWriteDependencies } from './applyTagsExclusive.js';
+import { runExclusivePass, tagWriteDependencies, type TagWriteDependencies } from './applyTagsExclusive.js';
 import { removeItem } from './removeItem.js';
 import { setRepetitionRule } from './setRepetitionRule.js';
 import type { RepetitionErrorCode, RepetitionInput } from './repetitionRule.js';
@@ -206,14 +206,21 @@ export interface AddOmniFocusTaskResult {
  * Apply the confirmed recurrence to a freshly created task. A failure leaves a task whose
  * recurrence the user never approved, so the task is removed again before reporting.
  */
+/** The repetition step's writes, injectable so tests never touch OmniFocus. */
+export interface CreationRepetitionDependencies {
+  setRepetitionRule: typeof setRepetitionRule;
+  removeItem: typeof removeItem;
+}
+
 async function applyCreationRepetition(
   taskId: string,
   repetition: RepetitionInput,
+  deps: CreationRepetitionDependencies = { setRepetitionRule, removeItem },
 ): Promise<
   | { failure: AddOmniFocusTaskResult }
   | { applied: NonNullable<AddOmniFocusTaskResult['repetition']> }
 > {
-  const result = await setRepetitionRule({ taskId, ...repetition });
+  const result = await deps.setRepetitionRule({ taskId, ...repetition });
   if (result.success) {
     return {
       applied: {
@@ -226,7 +233,7 @@ async function applyCreationRepetition(
     };
   }
 
-  const removal = await removeItem({ id: taskId, itemType: 'task' });
+  const removal = await deps.removeItem({ id: taskId, itemType: 'task' });
   const cleanup = removal.success
     ? 'The created task was removed.'
     : `The created task ${taskId} could not be removed automatically.`;
@@ -244,9 +251,13 @@ async function applyCreationRepetition(
 
 export async function addOmniFocusTask(
   params: AddOmniFocusTaskParams,
-  overrides: Partial<TagWriteDependencies> = {},
+  overrides: Partial<TagWriteDependencies & CreationRepetitionDependencies> = {},
 ): Promise<AddOmniFocusTaskResult> {
   const deps = tagWriteDependencies(overrides);
+  const repetitionDeps: CreationRepetitionDependencies = {
+    setRepetitionRule: overrides.setRepetitionRule ?? setRepetitionRule,
+    removeItem: overrides.removeItem ?? removeItem,
+  };
   try {
     // Validate parent task parameters
     const validation = await validateParentTaskParams(params);
@@ -294,25 +305,39 @@ export async function addOmniFocusTask(
       // If tags were applied and exclusivity is enabled, enforce mutually exclusive groups.
       const exclusivity =
         taskId && tags.length > 0 && exclusiveTags
-          ? await deps.applyTagsExclusive(taskId, tags, 'add')
+          ? await runExclusivePass(deps.applyTagsExclusive, taskId, tags, 'add')
           : null;
-      if (exclusivity && exclusivity.success === false) {
-        return {
-          success: false,
-          taskId,
-          created: true,
-          error: `Created task ${taskId}, but applying its tags failed: ${exclusivity.error || 'unknown error'}`,
-        };
-      }
+      const tagError =
+        exclusivity && exclusivity.success === false
+          ? exclusivity.error || 'unknown error'
+          : null;
 
+      // The confirmed repetition is applied even when the tag step failed, so a
+      // task the user approved as repeating is never left as a one-off without
+      // saying so. A repetition failure keeps its own cleanup (remove the task).
       let repetition: AddOmniFocusTaskResult['repetition'];
       if (taskId && params.repetition) {
         const outcome = await applyCreationRepetition(
           taskId,
           params.repetition,
+          repetitionDeps,
         );
-        if ('failure' in outcome) return outcome.failure;
+        if ('failure' in outcome) {
+          return tagError
+            ? { ...outcome.failure, error: `${outcome.failure.error} Applying its tags had also failed: ${tagError}` }
+            : outcome.failure;
+        }
         repetition = outcome.applied;
+      }
+
+      if (tagError) {
+        return {
+          success: false,
+          taskId,
+          created: true,
+          repetition,
+          error: `Created task ${taskId}${repetition ? ' with its repetition rule' : ''}, but applying its tags failed: ${tagError}`,
+        };
       }
 
       return {
