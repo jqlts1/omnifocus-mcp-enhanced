@@ -60,21 +60,31 @@ function runBatch(
     index: number;
     kind: 'task' | 'project';
   }[] = [];
+  const removeTask = (item: FakeTask) => {
+    const taskIndex = flattenedTasks.indexOf(item);
+    if (taskIndex < 0) return;
+    flattenedTasks.splice(taskIndex, 1);
+    pendingDeleted.push({ object: item, index: taskIndex, kind: 'task' });
+  };
+  const removeTaskTree = (item: FakeTask) => {
+    removeTask(item);
+    item.children.forEach(removeTaskTree);
+  };
+  // Like OmniFocus: deleting a project or task also deletes everything inside
+  // it, and deleting an object that is already gone is rejected.
   const deleteObject = (object: FakeTask | FakeProject) => {
     const id = object.id.primaryKey;
     if (id === failId) throw new Error('simulated delete failure');
-    const taskIndex = flattenedTasks.findIndex((item) => item === object);
-    if (taskIndex >= 0) {
-      flattenedTasks.splice(taskIndex, 1);
-      pendingDeleted.push({ object, index: taskIndex, kind: 'task' });
+    if (flattenedTasks.includes(object as FakeTask)) {
+      removeTaskTree(object as FakeTask);
     } else {
       const projectIndex = flattenedProjects.findIndex(
         (item) => item === object,
       );
-      if (projectIndex >= 0) {
-        flattenedProjects.splice(projectIndex, 1);
-        pendingDeleted.push({ object, index: projectIndex, kind: 'project' });
-      }
+      if (projectIndex < 0) throw new Error(`object ${id} no longer exists`);
+      flattenedProjects.splice(projectIndex, 1);
+      pendingDeleted.push({ object, index: projectIndex, kind: 'project' });
+      (object as FakeProject).flattenedTasks.forEach(removeTask);
     }
     undoStack.splice(0, undoStack.length, () => {
       for (let index = pendingDeleted.length - 1; index >= 0; index -= 1) {
@@ -163,4 +173,68 @@ test('batch removal rolls back completed deletions when execution fails', () => 
   assert.equal(result.success, false);
   assert.match(result.error, /Completed deletions were restored/);
   assert.deepEqual(flattenedTasks, [first, second]);
+});
+
+// Regression: a project listed before one of its own tasks passed preflight,
+// then deleting the task acted on a handle the project's cascade had already
+// removed, so OmniFocus rejected it and a valid request was rolled back.
+test('batch removal deletes a project once when one of its tasks is also requested', () => {
+  const child = task('child');
+  const parent = task('parent', [child]);
+  const alpha = project('alpha', [parent, child]);
+  const { result, flattenedTasks, flattenedProjects } = runBatch(
+    [
+      { id: 'alpha', itemType: 'project' },
+      { id: 'child', itemType: 'task' },
+    ],
+    [parent, child],
+    [alpha],
+  );
+
+  assert.equal(result.success, true, result.error);
+  assert.equal(result.removedCount, 2);
+  assert.deepEqual(flattenedTasks, []);
+  assert.deepEqual(flattenedProjects, []);
+  assert.equal(
+    result.results.every((item: { verified: boolean }) => item.verified),
+    true,
+  );
+});
+
+test('batch removal deletes a parent task once when its subtask is also requested', () => {
+  const child = task('child');
+  const parent = task('parent', [child]);
+  const other = task('other');
+  const { result, flattenedTasks } = runBatch(
+    [
+      { id: 'parent', itemType: 'task' },
+      { id: 'child', itemType: 'task' },
+    ],
+    [parent, child, other],
+    [],
+  );
+
+  assert.equal(result.success, true, result.error);
+  assert.deepEqual(flattenedTasks, [other]);
+});
+
+test('batch removal restores a covered task when the batch rolls back', () => {
+  const child = task('child');
+  const alpha = project('alpha', [child]);
+  const second = task('second');
+  const { result, flattenedTasks, flattenedProjects } = runBatch(
+    [
+      { id: 'alpha', itemType: 'project' },
+      { id: 'child', itemType: 'task' },
+      { id: 'second', itemType: 'task' },
+    ],
+    [child, second],
+    [alpha],
+    'second',
+  );
+
+  assert.equal(result.success, false);
+  assert.match(result.error, /Completed deletions were restored/);
+  assert.deepEqual(flattenedTasks, [child, second]);
+  assert.deepEqual(flattenedProjects, [alpha]);
 });
