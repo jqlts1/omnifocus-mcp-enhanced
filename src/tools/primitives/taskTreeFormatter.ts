@@ -191,11 +191,17 @@ export function dedupeExpandedTopLevelTasks(
 ): TaskTreeNode[] {
   if (!showSubtasks) return tasks;
 
-  const descendants = new Map<TaskTreeNode, Set<string>>();
+  // Index each rendered descendant id to the top-level trees that render it, so
+  // deciding a task only looks at those trees instead of scanning every root.
+  const renderers = new Map<string, TaskTreeNode[]>();
   for (const task of tasks) {
     const ids = new Set<string>();
     collectDescendantIds(task, ids);
-    descendants.set(task, ids);
+    for (const id of ids) {
+      const list = renderers.get(id);
+      if (list) list.push(task);
+      else renderers.set(id, [task]);
+    }
   }
 
   // A tree only contains its own descendants, so containment is acyclic; the
@@ -207,12 +213,8 @@ export function dedupeExpandedTopLevelTasks(
     if (known !== undefined) return known;
     if (visiting.has(task)) return true;
     visiting.add(task);
-    const rendered = tasks.some(
-      (other) =>
-        other !== task &&
-        other.id !== task.id &&
-        descendants.get(other)!.has(task.id) &&
-        isKept(other),
+    const rendered = (renderers.get(task.id) || []).some(
+      (other) => other !== task && other.id !== task.id && isKept(other),
     );
     visiting.delete(task);
     kept.set(task, !rendered);

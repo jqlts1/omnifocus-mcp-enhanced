@@ -65,3 +65,18 @@ test('serialized task nodes expose parent IDs for planning hierarchy', async () 
   );
   assert.match(source, /parentId: task\.parent \? task\.parent\.id\.primaryKey : null/);
 });
+
+// Regression: deciding each task scanned every top-level tree, so 10,000
+// unrelated expanded tasks cost about 100 million comparisons.
+test('dedupeExpandedTopLevelTasks stays fast for many unrelated top-level tasks', () => {
+  const tasks = Array.from({ length: 20000 }, (_, index) => ({
+    id: `t${index}`,
+    name: `Task ${index}`,
+    children: [],
+  })) as unknown as Parameters<typeof dedupeExpandedTopLevelTasks>[0];
+  const started = Date.now();
+  const kept = dedupeExpandedTopLevelTasks(tasks, true);
+  const elapsed = Date.now() - started;
+  assert.equal(kept.length, 20000);
+  assert.ok(elapsed < 1000, `took ${elapsed}ms`);
+});
