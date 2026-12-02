@@ -63,8 +63,14 @@ function fakeProject(id: string, status: string) {
   };
 }
 
+interface DumpFixtures {
+  tasks?: unknown[];
+  projects?: unknown[];
+  folders?: unknown[];
+}
+
 /** Run omnifocusDump.js the way executeOmniFocusScript does, with optional injected args. */
-function runDump(args?: Record<string, unknown>) {
+function runDump(args?: Record<string, unknown>, fixtures: DumpFixtures = {}) {
   const script = readFileSync(
     new URL('../utils/omnifocusScripts/omnifocusDump.js', import.meta.url),
     'utf8',
@@ -74,13 +80,16 @@ function runDump(args?: Record<string, unknown>) {
     Task: { Status: TaskStatus, RepetitionScheduleType: { Regularly: 'Regularly', FromCompletion: 'FromCompletion' } },
     Project: { Status: ProjectStatus },
     Folder: { Status: FolderStatus },
-    flattenedTasks: [
+    flattenedTasks: fixtures.tasks ?? [
       fakeTask('open', TaskStatus.Available),
       fakeTask('done', TaskStatus.Completed),
       fakeTask('dropped', TaskStatus.Dropped),
     ],
-    flattenedProjects: [fakeProject('active', ProjectStatus.Active), fakeProject('finished', ProjectStatus.Done)],
-    flattenedFolders: [],
+    flattenedProjects: fixtures.projects ?? [
+      fakeProject('active', ProjectStatus.Active),
+      fakeProject('finished', ProjectStatus.Done),
+    ],
+    flattenedFolders: fixtures.folders ?? [],
     flattenedTags: [],
     console: { log() {} },
     JSON,
@@ -106,4 +115,22 @@ test('dump script exports completed and dropped items when hideCompleted is fals
 test('dump script keeps the filtered view when no args are injected', () => {
   const data = runDump();
   assert.deepEqual(data.tasks.map((task: any) => task.id), ['open']);
+});
+
+// Regression: projects were linked to folders only while processing their
+// tasks, so a project with no exported tasks (here an empty completed one under
+// hideCompleted: false) was exported but never rendered inside its folder.
+test('dump script links a project without exported tasks to its folder', () => {
+  const folder = { id: { primaryKey: 'work' }, name: 'Work', parent: null, status: FolderStatus.Active };
+  const emptyDone = { ...fakeProject('archived', ProjectStatus.Done), parentFolder: folder };
+  const withTask = { ...fakeProject('live', ProjectStatus.Active), parentFolder: folder };
+  const task = { ...fakeTask('t1', TaskStatus.Available), containingProject: withTask, inInbox: false };
+
+  const data = runDump(
+    { hideCompleted: false },
+    { tasks: [task], projects: [emptyDone, withTask], folders: [folder] },
+  );
+
+  assert.deepEqual(data.folders.work.projects.slice().sort(), ['archived', 'live']);
+  assert.deepEqual(data.projects.archived.tasks, []);
 });
