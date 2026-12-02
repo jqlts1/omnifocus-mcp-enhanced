@@ -9,6 +9,7 @@ const scripts = [
   'batchEditItems.js',
   'batchMoveTasks.js',
   'batchRemoveItems.js',
+  'checkTagNames.js',
   'createProjectFromOutline.js',
   'duplicateTask.js',
   'filterTasks.js',

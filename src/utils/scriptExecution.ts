@@ -124,6 +124,7 @@ export async function executeOmniFocusScript(scriptPath: string, args?: any): Pr
       'updatePerspectiveRules.js': 'perspectiveRuleHelpers.js',
       'batchEditItems.js': 'tagAssignmentHelpers.js',
       'applyTagsExclusive.js': 'tagAssignmentHelpers.js',
+      'checkTagNames.js': 'tagAssignmentHelpers.js',
     };
     const helperName = HELPER_BY_SCRIPT[scriptName];
     if (helperName) {

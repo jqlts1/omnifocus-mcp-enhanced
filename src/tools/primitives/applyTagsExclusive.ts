@@ -1,4 +1,4 @@
-import { executeOmniFocusScript } from '../../utils/scriptExecution.js';
+import { executeAppleScript, executeOmniFocusScript } from '../../utils/scriptExecution.js';
 
 export interface ApplyTagsExclusiveResult {
   success: boolean;
@@ -39,6 +39,57 @@ export async function applyTagsExclusive(
   }
 
   return result as ApplyTagsExclusiveResult;
+}
+
+type RunScript = (scriptPath: string, args?: any) => Promise<any>;
+
+/**
+ * Read-only check that every tag name resolves to at most one tag. The
+ * AppleScript add and edit paths assign the first tag with a matching name, so
+ * an ambiguous name must be rejected before they write anything.
+ * Returns null when every name is unambiguous, otherwise the error text.
+ */
+export async function findAmbiguousTagNames(
+  tagNames: string[],
+  runScript: RunScript = executeOmniFocusScript,
+): Promise<string | null> {
+  const names = tagNames.filter((name) => typeof name === 'string' && name.length > 0);
+  if (names.length === 0) return null;
+
+  let result = await runScript('@checkTagNames.js', { tagNames: names });
+  if (typeof result === 'string') {
+    try {
+      result = JSON.parse(result);
+    } catch {
+      return `Could not check tag names: ${result}`;
+    }
+  }
+  if (!result || result.success === false) {
+    return `Could not check tag names: ${result?.error || 'unknown error'}`;
+  }
+  const ambiguous: string[] = Array.isArray(result.ambiguous) ? result.ambiguous : [];
+  return ambiguous.length > 0 ? ambiguous.join('; ') : null;
+}
+
+/**
+ * What the AppleScript add/edit primitives need to write tags. Injectable so
+ * tests can exercise the real primitives without touching OmniFocus.
+ */
+export interface TagWriteDependencies {
+  runAppleScript: (script: string) => Promise<string>;
+  findAmbiguousTagNames: (tagNames: string[]) => Promise<string | null>;
+  applyTagsExclusive: typeof applyTagsExclusive;
+}
+
+export function tagWriteDependencies(
+  overrides: Partial<TagWriteDependencies> = {},
+): TagWriteDependencies {
+  return {
+    runAppleScript: executeAppleScript,
+    findAmbiguousTagNames: (tagNames) => findAmbiguousTagNames(tagNames),
+    applyTagsExclusive,
+    ...overrides,
+  };
 }
 
 /**

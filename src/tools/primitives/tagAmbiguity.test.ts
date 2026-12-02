@@ -1,0 +1,128 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { readFileSync } from 'node:fs';
+import vm from 'node:vm';
+
+import { findAmbiguousTagNames, type TagWriteDependencies } from './applyTagsExclusive.js';
+import { addOmniFocusTask } from './addOmniFocusTask.js';
+import { addProject } from './addProject.js';
+import { editItem } from './editItem.js';
+
+const AMBIGUOUS = 'Ambiguous tag name: High matches 2 tags; rename one so each name is unique';
+
+/** Dependencies that record every write, with an ambiguous "High". */
+function recordingDeps(overrides: Partial<TagWriteDependencies> = {}) {
+  const calls = { appleScript: 0, exclusive: 0 };
+  const deps: Partial<TagWriteDependencies> = {
+    findAmbiguousTagNames: async (names) => (names.includes('High') ? AMBIGUOUS : null),
+    runAppleScript: async () => {
+      calls.appleScript += 1;
+      return JSON.stringify({ success: true, taskId: 'task-1', projectId: 'project-1', id: 'task-1', name: 'x' });
+    },
+    applyTagsExclusive: async () => {
+      calls.exclusive += 1;
+      return { success: true, applied: [], removedSiblings: [], missing: [] };
+    },
+    ...overrides,
+  };
+  return { deps, calls };
+}
+
+test('checkTagNames script reports a name shared by several tags and nothing else', () => {
+  const dir = new URL('../../utils/omnifocusScripts/', import.meta.url);
+  const source =
+    readFileSync(new URL('tagAssignmentHelpers.js', dir), 'utf8') +
+    '\n' +
+    readFileSync(new URL('checkTagNames.js', dir), 'utf8');
+  const tags = [
+    { id: { primaryKey: 'energy-high' }, name: 'High' },
+    { id: { primaryKey: 'priority-high' }, name: 'High' },
+    { id: { primaryKey: 'energy-low' }, name: 'Low' },
+  ];
+  const flattenedTags = Object.assign(tags.slice(), {
+    byName: (name: string) => tags.find((t) => t.name === name) || null,
+  });
+  const raw = vm.runInNewContext(source, {
+    injectedArgs: { tagNames: ['Low', 'High', 'High', 'Missing'] },
+    flattenedTags,
+    JSON,
+    String,
+    Array,
+  });
+  const result = JSON.parse(String(raw));
+  assert.equal(result.success, true);
+  assert.deepEqual(result.ambiguous, [AMBIGUOUS]);
+});
+
+test('findAmbiguousTagNames skips the script for no tags and joins reported errors', async () => {
+  let ran = 0;
+  assert.equal(await findAmbiguousTagNames([], async () => { ran += 1; return {}; }), null);
+  assert.equal(ran, 0);
+  const error = await findAmbiguousTagNames(['High'], async () =>
+    JSON.stringify({ success: true, ambiguous: [AMBIGUOUS] }),
+  );
+  assert.equal(error, AMBIGUOUS);
+  assert.match(
+    (await findAmbiguousTagNames(['High'], async () => ({ success: false, error: 'denied' }))) || '',
+    /Could not check tag names: denied/,
+  );
+});
+
+// Regression: the ambiguity check ran in applyTagsExclusive after the AppleScript
+// had already created the item and attached the first "High".
+test('add_omnifocus_task rejects an ambiguous tag name before creating the task', async () => {
+  const { deps, calls } = recordingDeps();
+  const result = await addOmniFocusTask({ name: 'Plan week', tags: ['High'] }, deps);
+  assert.equal(result.success, false);
+  assert.match(result.error || '', /Ambiguous tag name: High/);
+  assert.equal(calls.appleScript, 0);
+  assert.equal(calls.exclusive, 0);
+});
+
+test('add_project rejects an ambiguous tag name before creating the project', async () => {
+  const { deps, calls } = recordingDeps();
+  const result = await addProject({ name: 'Q1', tags: ['High'] }, deps);
+  assert.equal(result.success, false);
+  assert.match(result.error || '', /Ambiguous tag name: High/);
+  assert.equal(calls.appleScript, 0);
+});
+
+test('edit_item rejects an ambiguous tag name before clearing or changing tags', async () => {
+  for (const field of ['replaceTags', 'addTags', 'removeTags'] as const) {
+    const { deps, calls } = recordingDeps();
+    const result = await editItem({ itemType: 'task', id: 'task-1', [field]: ['Low', 'High'] }, deps);
+    assert.equal(result.success, false, field);
+    assert.match(result.error || '', /Ambiguous tag name: High/, field);
+    assert.equal(calls.appleScript, 0, field);
+  }
+});
+
+test('unambiguous tags still go through the write and the exclusive pass', async () => {
+  const { deps, calls } = recordingDeps();
+  const result = await addOmniFocusTask({ name: 'Plan week', tags: ['Low'] }, deps);
+  assert.equal(result.success, true, result.error);
+  assert.equal(calls.appleScript, 1);
+  assert.equal(calls.exclusive, 1);
+});
+
+// Defense in depth: a failed exclusive pass must not be reported as success.
+test('a failed exclusive tag pass is surfaced as an error by every caller', async () => {
+  const failing: Partial<TagWriteDependencies> = {
+    findAmbiguousTagNames: async () => null,
+    applyTagsExclusive: async () => ({ success: false, error: 'simulated exclusivity failure' }),
+  };
+
+  const task = await addOmniFocusTask({ name: 'Plan week', tags: ['Low'] }, recordingDeps(failing).deps);
+  assert.equal(task.success, false);
+  assert.match(task.error || '', /Created task task-1, but applying its tags failed: simulated exclusivity failure/);
+
+  const project = await addProject({ name: 'Q1', tags: ['Low'] }, recordingDeps(failing).deps);
+  assert.equal(project.success, false);
+  assert.match(project.error || '', /Created project project-1, but applying its tags failed/);
+
+  for (const field of ['replaceTags', 'addTags'] as const) {
+    const edit = await editItem({ itemType: 'task', id: 'task-1', [field]: ['Low'] }, recordingDeps(failing).deps);
+    assert.equal(edit.success, false, field);
+    assert.match(edit.error || '', /Edited task-1, but applying its tags failed/, field);
+  }
+});

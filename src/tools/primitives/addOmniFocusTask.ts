@@ -1,8 +1,7 @@
-import { executeAppleScript } from '../../utils/scriptExecution.js';
 import { appleScriptDateCode } from '../../utils/dateFormatter.js';
 import { buildAppleScriptJsonHelpers } from '../../utils/appleScriptJson.js';
 import { escapeAppleScriptString } from '../../utils/appleScriptString.js';
-import { applyTagsExclusive } from './applyTagsExclusive.js';
+import { tagWriteDependencies, type TagWriteDependencies } from './applyTagsExclusive.js';
 import { removeItem } from './removeItem.js';
 import { setRepetitionRule } from './setRepetitionRule.js';
 import type { RepetitionErrorCode, RepetitionInput } from './repetitionRule.js';
@@ -237,7 +236,9 @@ async function applyCreationRepetition(
 
 export async function addOmniFocusTask(
   params: AddOmniFocusTaskParams,
+  overrides: Partial<TagWriteDependencies> = {},
 ): Promise<AddOmniFocusTaskResult> {
+  const deps = tagWriteDependencies(overrides);
   try {
     // Validate parent task parameters
     const validation = await validateParentTaskParams(params);
@@ -248,6 +249,13 @@ export async function addOmniFocusTask(
       };
     }
 
+    // The AppleScript assigns the first tag with each name, so reject an
+    // ambiguous name before the task is created.
+    const ambiguity = await deps.findAmbiguousTagNames(params.tags || []);
+    if (ambiguity) {
+      return { success: false, error: ambiguity };
+    }
+
     // Generate AppleScript
     const script = generateAppleScript(params);
 
@@ -256,7 +264,7 @@ export async function addOmniFocusTask(
     console.error('Executing AppleScript...');
 
     // Execute AppleScript using temp file (avoids shell escaping issues)
-    const stdout = await executeAppleScript(script);
+    const stdout = await deps.runAppleScript(script);
 
     console.error('AppleScript stdout:', stdout);
 
@@ -278,8 +286,14 @@ export async function addOmniFocusTask(
       // If tags were applied and exclusivity is enabled, enforce mutually exclusive groups.
       const exclusivity =
         taskId && tags.length > 0 && exclusiveTags
-          ? await applyTagsExclusive(taskId, tags, 'add')
+          ? await deps.applyTagsExclusive(taskId, tags, 'add')
           : null;
+      if (exclusivity && exclusivity.success === false) {
+        return {
+          success: false,
+          error: `Created task ${taskId}, but applying its tags failed: ${exclusivity.error || 'unknown error'}`,
+        };
+      }
 
       let repetition: AddOmniFocusTaskResult['repetition'];
       if (taskId && params.repetition) {
