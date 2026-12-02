@@ -62,6 +62,15 @@ export function filterTasksQueryFingerprint(options: FilterTasksOptions): string
   query.exactTagMatch = options.exactTagMatch ?? false;
   query.sortBy = options.sortBy || 'name';
   query.sortOrder = options.sortOrder || 'asc';
+  // Subtask expansion decides which matches are paginated as top-level items
+  // (a match rendered inside an expanded ancestor is not), so a continuation
+  // must not change it. Normalized like omnifocusMcpSerializeTask reads them.
+  query.showSubtasks = options.showSubtasks === true;
+  if (query.showSubtasks) {
+    const depth = options.maxSubtaskDepth;
+    query.maxSubtaskDepth =
+      depth === undefined || depth === null ? null : Math.max(0, Math.floor(Number(depth)));
+  }
   return createHash('sha256')
     .update(JSON.stringify(canonicalize(query)))
     .digest('base64url');
