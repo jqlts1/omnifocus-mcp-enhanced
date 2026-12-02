@@ -329,36 +329,58 @@
       ? null
       : Math.max(0, Math.floor(Number(args.maxSubtaskDepth)));
 
-    // Expanded trees hide completed and dropped children (hideCompleted=true).
-    function isVisibleChild(task) {
-      return task.taskStatus !== Task.Status.Completed && task.taskStatus !== Task.Status.Dropped;
+    // Mirrors the node cap in omnifocusMcpSerializeTask.
+    const MAX_TREE_NODES = 500;
+
+    // The descendants a task's own expanded tree renders when it is serialized
+    // with a full node budget, walked exactly like omnifocusMcpSerializeTaskNode
+    // (visible children only, within the depth limit, preorder, stopping at the
+    // cap). This depends only on the tree, never on which page it lands on, so
+    // pagination can rely on it.
+    const renderedCache = {};
+    function renderedTree(task) {
+      const id = String(task.id.primaryKey);
+      if (renderedCache[id]) return renderedCache[id];
+      const ids = {};
+      const state = { nodes: 0 };
+      const walk = (node, depth) => {
+        const children = omnifocusMcpVisibleChildren(node, true);
+        const canExpand = (expansionDepth === null || depth < expansionDepth) &&
+          state.nodes < MAX_TREE_NODES;
+        if (!canExpand) return;
+        for (let index = 0; index < children.length; index += 1) {
+          if (state.nodes >= MAX_TREE_NODES) break;
+          state.nodes += 1;
+          ids[String(children[index].id.primaryKey)] = true;
+          walk(children[index], depth + 1);
+        }
+      };
+      walk(task, 0);
+      renderedCache[id] = { ids, nodes: state.nodes };
+      return renderedCache[id];
     }
 
-    // For each task, the matching top-level candidate whose expanded tree would
-    // contain it (top), its depth below that candidate, and whether every node
-    // on the way down is visible. A matching task is suppressed from pagination
-    // only when it really renders inside such a tree; otherwise it is its own
-    // top-level candidate, so depth limits never make a match disappear.
+    // For each task, the matching top-level candidate whose expanded tree
+    // renders it (top). A matching task is suppressed from pagination only when
+    // that tree really contains it, after visibility, the depth limit and the
+    // node cap; otherwise it is its own top-level candidate, so no limit makes a
+    // match disappear and every match is reachable through cursor pages.
     const placement = {};
     function placementOf(task) {
       const id = String(task.id.primaryKey);
       if (placement[id]) return placement[id];
-      placement[id] = { top: null, depth: 0, visible: false }; // cycle guard
+      placement[id] = { top: null }; // cycle guard
       const parentId = parentTaskId(task);
       const parentTask = parentId ? tasksById[parentId] : null;
-      const base = parentTask ? placementOf(parentTask) : { top: null, depth: 0, visible: false };
+      const base = parentTask ? placementOf(parentTask) : { top: null };
+      const renderedByTop = base.top !== null &&
+        tasksById[base.top] &&
+        renderedTree(tasksById[base.top]).ids[id] === true;
       let info;
-      if (base.top) {
-        const depth = base.depth + 1;
-        const visible = base.visible && isVisibleChild(task);
-        const rendered = visible && (expansionDepth === null || depth <= expansionDepth);
-        info = filteredIds[id] && !rendered
-          ? { top: id, depth: 0, visible: true }
-          : { top: base.top, depth, visible };
+      if (renderedByTop) {
+        info = { top: base.top };
       } else {
-        info = filteredIds[id]
-          ? { top: id, depth: 0, visible: true }
-          : { top: null, depth: 0, visible: false };
+        info = { top: filteredIds[id] ? id : null };
       }
       placement[id] = info;
       return info;
@@ -428,9 +450,20 @@
 
     const requestedLimit = Number(args.limit);
     const limit = Number.isFinite(requestedLimit) && requestedLimit > 0 ? requestedLimit : 100;
-    const pageWithLookahead = remainingTasks.slice(0, limit + 1);
-    const hasMore = pageWithLookahead.length > limit;
-    const limitedTasks = pageWithLookahead.slice(0, limit);
+    // The serializer shares one node budget across the page. Stop adding trees
+    // once the next one would not fit, so every tree on the page renders exactly
+    // what placementOf assumed and nothing is cut. The first tree always fits:
+    // renderedTree already caps it at the full budget.
+    const limitedTasks = [];
+    let pageNodes = 0;
+    for (const task of remainingTasks) {
+      if (limitedTasks.length >= limit) break;
+      const nodes = args.showSubtasks === true ? renderedTree(task).nodes : 0;
+      if (limitedTasks.length > 0 && pageNodes + nodes > MAX_TREE_NODES) break;
+      limitedTasks.push(task);
+      pageNodes += nodes;
+    }
+    const hasMore = remainingTasks.length > limitedTasks.length;
 
     function serializePageTask(task) {
       const serialized = omnifocusMcpSerializeTask(task, args, true);
@@ -441,27 +474,6 @@
     }
     const tasks = limitedTasks.map(serializePageTask);
 
-    // The response-wide node cap can cut a tree short. A suppressed match whose
-    // tree on this page was cut would otherwise appear on no page, so return it
-    // at the top level after the page's own tasks.
-    if (args.showSubtasks === true) {
-      const rendered = {};
-      const markRendered = (node) => {
-        rendered[String(node.id)] = true;
-        (node.children || []).forEach(markRendered);
-      };
-      tasks.forEach(markRendered);
-      const pageTops = {};
-      limitedTasks.forEach((task) => { pageTops[String(task.id.primaryKey)] = true; });
-      filteredTasks
-        .filter((task) => {
-          const id = String(task.id.primaryKey);
-          const top = placementOf(task).top;
-          return top !== id && pageTops[top] && !rendered[id];
-        })
-        .sort(compareTasks)
-        .forEach((task) => { tasks.push(serializePageTask(task)); });
-    }
     const lastTask = limitedTasks.length > 0 ? limitedTasks[limitedTasks.length - 1] : null;
 
     return JSON.stringify({

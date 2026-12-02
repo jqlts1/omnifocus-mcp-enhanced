@@ -426,19 +426,74 @@ test('filterTasks OmniJS keeps a matching grandchild below the depth limit', () 
   assert.equal(allIds(result.tasks).filter((id) => id === 'grandchild').length, 1);
 });
 
-test('filterTasks OmniJS returns matches the expansion node cap cut from a tree', () => {
+function countNodes(tasks: any[]): number {
+  return allIds(tasks).length;
+}
+
+/** Page through filter results with real cursors, returning each page. */
+function pageThrough(tasks: any[], args: Record<string, unknown>): any[] {
+  const options = { sortBy: 'name' as const, sortOrder: 'asc' as const, ...args } as any;
+  const pages: any[] = [];
+  let continuation: any;
+  for (let page = 0; page < 50; page += 1) {
+    const result = runFilter(tasks, { ...options, continuation }, NOW);
+    pages.push(result);
+    if (!result.hasMore) break;
+    const cursor = encodeFilterTasksCursor(options, {
+      sortBy: 'name',
+      sortOrder: 'asc',
+      lastValue: result.lastSortTuple.value,
+      lastId: result.lastSortTuple.id,
+    });
+    continuation = decodeFilterTasksCursor(cursor, options);
+  }
+  return pages;
+}
+
+// Regression: matches the node cap cut from a tree were all appended after the
+// page limit, so limit: 1 could return thousands of extra top-level tasks.
+// They are now ordinary candidates reached through bounded cursor pages.
+test('filterTasks OmniJS pages matches the expansion node cap cut from a tree', () => {
   const children = Array.from({ length: 503 }, (_, index) =>
     task(`c${String(index).padStart(3, '0')}`, { name: `Child ${String(index).padStart(3, '0')}` }));
   const parent = task('parent', { name: 'Alpha', children });
-  const result = runFilter([parent, ...children], {
-    sortBy: 'name', limit: 1, showSubtasks: true,
-  }, NOW);
-  const ids = allIds(result.tasks);
-  // Each match appears exactly once on this page, rendered or recovered.
+  const pages = pageThrough([parent, ...children], { limit: 1, showSubtasks: true });
+
+  const first = pages[0];
+  assert.equal(first.tasks.length, 1);
+  assert.equal(first.tasks[0].id, 'parent');
+  assert.equal(first.tasks[0].childrenTruncated, true);
+  assert.equal(first.hasMore, true);
+
+  const ids = pages.flatMap((page) => allIds(page.tasks));
+  // Every match appears exactly once across the pages.
   assert.equal(new Set(ids).size, ids.length);
   assert.equal(ids.length, 504);
-  assert.equal(result.tasks[0].id, 'parent');
-  assert.equal(result.tasks[0].childrenTruncated, true);
+  for (const page of pages) {
+    assert.ok(page.tasks.length <= 1, 'top-level tasks per page stay within limit');
+    assert.ok(countNodes(page.tasks) <= 501, 'rendered nodes per page stay within the cap');
+  }
+});
+
+test('filterTasks OmniJS ends a page before a tree that would overflow the shared node cap', () => {
+  const bigChildren = Array.from({ length: 300 }, (_, index) =>
+    task(`a${String(index).padStart(3, '0')}`, { name: `Zeta a ${String(index).padStart(3, '0')}` }));
+  const otherChildren = Array.from({ length: 300 }, (_, index) =>
+    task(`b${String(index).padStart(3, '0')}`, { name: `Zeta b ${String(index).padStart(3, '0')}` }));
+  const first = task('first', { name: 'Alpha', children: bigChildren });
+  const second = task('second', { name: 'Beta', children: otherChildren });
+  const all = [first, second, ...bigChildren, ...otherChildren];
+  const pages = pageThrough(all, { limit: 10, showSubtasks: true });
+
+  assert.deepEqual(pages[0].tasks.map((item: any) => item.id), ['first']);
+  assert.equal(pages[0].tasks[0].childrenTruncated, false);
+  const ids = pages.flatMap((page) => allIds(page.tasks));
+  assert.equal(new Set(ids).size, ids.length);
+  assert.equal(ids.length, all.length);
+  for (const page of pages) {
+    assert.ok(countNodes(page.tasks) <= 510);
+    page.tasks.forEach((item: any) => assert.equal(item.childrenTruncated, false));
+  }
 });
 
 test('filterTasks countOnly uses the identical predicate and returns status aggregates', () => {
