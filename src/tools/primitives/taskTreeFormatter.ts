@@ -178,13 +178,46 @@ function collectDescendantIds(task: TaskTreeNode, ids: Set<string>): void {
   }
 }
 
+/**
+ * Drop a top-level task only when the expanded tree of another task that stays
+ * at the top level already renders it. Deduplicating against every expanded
+ * copy would also count copies inside trees that were themselves dropped: with
+ * a depth limit, a grandchild rendered only under a dropped middle task would
+ * disappear from the result entirely.
+ */
 export function dedupeExpandedTopLevelTasks(
   tasks: TaskTreeNode[],
   showSubtasks: boolean,
 ): TaskTreeNode[] {
   if (!showSubtasks) return tasks;
 
-  const descendantIds = new Set<string>();
-  for (const task of tasks) collectDescendantIds(task, descendantIds);
-  return tasks.filter((task) => !descendantIds.has(task.id));
+  const descendants = new Map<TaskTreeNode, Set<string>>();
+  for (const task of tasks) {
+    const ids = new Set<string>();
+    collectDescendantIds(task, ids);
+    descendants.set(task, ids);
+  }
+
+  // A tree only contains its own descendants, so containment is acyclic; the
+  // visiting guard only protects against malformed input.
+  const kept = new Map<TaskTreeNode, boolean>();
+  const visiting = new Set<TaskTreeNode>();
+  const isKept = (task: TaskTreeNode): boolean => {
+    const known = kept.get(task);
+    if (known !== undefined) return known;
+    if (visiting.has(task)) return true;
+    visiting.add(task);
+    const rendered = tasks.some(
+      (other) =>
+        other !== task &&
+        other.id !== task.id &&
+        descendants.get(other)!.has(task.id) &&
+        isKept(other),
+    );
+    visiting.delete(task);
+    kept.set(task, !rendered);
+    return !rendered;
+  };
+
+  return tasks.filter(isKept);
 }

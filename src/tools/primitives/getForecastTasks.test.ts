@@ -45,6 +45,23 @@ test('forecast keeps a deferred child listed apart from a due parent on the same
   assert.deepEqual(groups['2026-08-01'].map((task) => task.id), ['parent', 'child']);
 });
 
+// Regression: with maxSubtaskDepth 1 the root renders the middle task but not
+// the grandchild, and the middle task is dropped as a duplicate. The grandchild
+// was then deduplicated against the dropped middle task's tree and vanished.
+test('forecast keeps a grandchild that no retained tree renders', () => {
+  const groups = selectForecastGroupTasks(
+    {
+      '2026-08-01': [
+        node('root', true, [node('middle', true)]),
+        node('middle', true, [node('grandchild', true)]),
+        node('grandchild', true),
+      ],
+    },
+    true,
+  );
+  assert.deepEqual(groups['2026-08-01'].map((task) => task.id), ['root', 'grandchild']);
+});
+
 test('parseLocalDateKey preserves local calendar components', () => {
   const date = parseLocalDateKey('2026-06-20');
 
