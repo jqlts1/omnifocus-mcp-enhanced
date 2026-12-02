@@ -244,3 +244,50 @@ test('formatCompactReport includes added date markers for tasks and projects', (
   assert.match(output, new RegExp(`P: Quarterly planning \\[${projectMarker}\\]`));
   assert.match(output, new RegExp(`Review quarterly goals \\[${taskMarker}\\]`));
 });
+
+// Regression: two same-name tasks with the same rule text but different
+// schedule types (fixed vs from completion) shared a series key, so a closed
+// copy from one series could be hidden as a duplicate of the other.
+test('formatCompactReport tells repeating series apart by schedule type', () => {
+  const base = {
+    projectId: null,
+    parentId: null,
+    childIds: [],
+    flagged: false,
+    dueDate: null,
+    deferDate: null,
+    plannedDate: null,
+    estimatedMinutes: null,
+    tagNames: [],
+    isRepeating: true,
+    repetitionRule: 'FREQ=WEEKLY',
+  };
+  const report = (tasks: any[]) =>
+    formatCompactReport(
+      { exportDate: '2026-02-12T00:00:00.000Z', tasks, projects: {}, folders: {}, tags: {} },
+      { hideCompleted: false, hideRecurringDuplicates: true },
+    );
+
+  // Open series repeats on a fixed schedule; the closed copy repeated from completion.
+  const differentSchedule = report([
+    { ...base, id: 'open', name: 'Water plants', completed: false, taskStatus: 'Available', repetitionMethod: 'Regularly' },
+    { ...base, id: 'closed', name: 'Water plants', completed: true, taskStatus: 'Completed', repetitionMethod: 'FromCompletion' },
+  ]);
+  assert.equal((differentSchedule.match(/Water plants #compl/g) || []).length, 1);
+
+  // Two open series share every field, so a matching closed copy cannot be
+  // attributed to either and stays visible.
+  const indistinguishable = report([
+    { ...base, id: 'open-a', name: 'Water plants', completed: false, taskStatus: 'Available', repetitionMethod: 'Regularly' },
+    { ...base, id: 'open-b', name: 'Water plants', completed: false, taskStatus: 'Available', repetitionMethod: 'Regularly' },
+    { ...base, id: 'closed', name: 'Water plants', completed: true, taskStatus: 'Completed', repetitionMethod: 'Regularly' },
+  ]);
+  assert.equal((indistinguishable.match(/Water plants #compl/g) || []).length, 1);
+
+  // A single matching open series still hides its closed copy.
+  const sameSeries = report([
+    { ...base, id: 'open', name: 'Water plants', completed: false, taskStatus: 'Available', repetitionMethod: 'Regularly' },
+    { ...base, id: 'closed', name: 'Water plants', completed: true, taskStatus: 'Completed', repetitionMethod: 'Regularly' },
+  ]);
+  assert.equal((sameSeries.match(/Water plants #compl/g) || []).length, 0);
+});

@@ -104,18 +104,23 @@ Status: #next #avail #block #due #over #compl #drop\n\n`;
         task.taskStatus === 'Completed' ||
         task.taskStatus === 'Dropped',
     );
+  // The series key includes the schedule type (fixed vs from completion), so a
+  // same-name task with the same rule text on a different schedule is a
+  // separate series. When two open tasks still share a key, the metadata cannot
+  // tell which one a closed copy came from, so nothing is hidden for that key.
   const seriesKey = (task: any) =>
-    `${task.projectId || ''}\u0000${task.parentId || ''}\u0000${task.name}\u0000${task.repetitionRule || ''}`;
-  const openRecurringKeys = new Set(
-    database.tasks
-      .filter((task: any) => task.isRepeating && !isClosedTask(task))
-      .map(seriesKey),
-  );
+    `${task.projectId || ''}\u0000${task.parentId || ''}\u0000${task.name}\u0000${task.repetitionRule || ''}\u0000${task.repetitionMethod || ''}`;
+  const openSeriesCounts = new Map<string, number>();
+  for (const task of database.tasks as any[]) {
+    if (!task.isRepeating || isClosedTask(task)) continue;
+    const key = seriesKey(task);
+    openSeriesCounts.set(key, (openSeriesCounts.get(key) || 0) + 1);
+  }
   const isRecurringDuplicate = (task: any) =>
     hideRecurringDuplicates &&
     isClosedTask(task) &&
     Boolean(task.isRepeating) &&
-    openRecurringKeys.has(seriesKey(task));
+    openSeriesCounts.get(seriesKey(task)) === 1;
 
   // Function to get folder hierarchy path
   function getFolderPath(folderId: string): string[] {
