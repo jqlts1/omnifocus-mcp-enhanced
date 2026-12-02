@@ -74,3 +74,23 @@ test('buildRepetitionRuleString replaces existing COUNT/UNTIL', () => {
   });
   assert.equal(rule, 'FREQ=WEEKLY;COUNT=3;UNTIL=20260630T120000Z');
 });
+
+test('buildRepetitionRuleString keeps COUNT from the supplied rule when not overridden', () => {
+  const rule = buildRepetitionRuleString({ ruleString: 'FREQ=WEEKLY;COUNT=3' });
+  assert.equal(rule, 'FREQ=WEEKLY;COUNT=3');
+});
+
+test('buildRepetitionRuleString keeps UNTIL from the supplied rule when not overridden', () => {
+  const rule = buildRepetitionRuleString({
+    ruleString: 'FREQ=DAILY;UNTIL=20261231T000000Z;BYHOUR=9',
+  });
+  assert.equal(rule, 'FREQ=DAILY;UNTIL=20261231T000000Z;BYHOUR=9');
+});
+
+test('buildRepetitionRuleString lets a count override replace an existing UNTIL', () => {
+  const rule = buildRepetitionRuleString({
+    ruleString: 'FREQ=WEEKLY;UNTIL=20261231T000000Z',
+    count: 4,
+  });
+  assert.equal(rule, 'FREQ=WEEKLY;COUNT=4');
+});

@@ -223,6 +223,9 @@
         if (args.modifiedBefore && !before(modifiedDate, args.modifiedBefore)) return false;
         if (args.modifiedAfter && !after(modifiedDate, args.modifiedAfter)) return false;
 
+        if (args.hasProject !== undefined && !!task.containingProject !== args.hasProject) return false;
+        if (args.hasDueDate !== undefined && !!task.dueDate !== args.hasDueDate) return false;
+
         const estimatedMinutes = task.estimatedMinutes;
         const hasEstimate = estimatedMinutes !== null && estimatedMinutes !== undefined && estimatedMinutes > 0;
         if (args.hasEstimate !== undefined && hasEstimate !== args.hasEstimate) return false;
@@ -324,42 +327,156 @@
     filteredTasks.forEach((task) => { filteredIds[String(task.id.primaryKey)] = true; });
     const tasksById = {};
     flattenedTasks.forEach((task) => { tasksById[String(task.id.primaryKey)] = task; });
+    // Depth parsing mirrors omnifocusMcpSerializeTask, which renders the trees.
+    const expansionDepth = args.maxSubtaskDepth === undefined || args.maxSubtaskDepth === null
+      ? null
+      : Math.max(0, Math.floor(Number(args.maxSubtaskDepth)));
+
+    // Mirrors the node cap in omnifocusMcpSerializeTask.
+    const MAX_TREE_NODES = 500;
+
+    // The descendants a task's own expanded tree renders when it is serialized
+    // with a full node budget, walked exactly like omnifocusMcpSerializeTaskNode
+    // (visible children only, within the depth limit, preorder, stopping at the
+    // cap). This depends only on the tree, never on which page it lands on, so
+    // pagination can rely on it.
+    const renderedCache = {};
+    function renderedTree(task) {
+      const id = String(task.id.primaryKey);
+      if (renderedCache[id]) return renderedCache[id];
+      const ids = {};
+      const state = { nodes: 0 };
+      const walk = (node, depth) => {
+        const children = omnifocusMcpVisibleChildren(node, true);
+        const canExpand = (expansionDepth === null || depth < expansionDepth) &&
+          state.nodes < MAX_TREE_NODES;
+        if (!canExpand) return;
+        for (let index = 0; index < children.length; index += 1) {
+          if (state.nodes >= MAX_TREE_NODES) break;
+          state.nodes += 1;
+          ids[String(children[index].id.primaryKey)] = true;
+          walk(children[index], depth + 1);
+        }
+      };
+      walk(task, 0);
+      renderedCache[id] = { ids, nodes: state.nodes };
+      return renderedCache[id];
+    }
+
+    // For each task, the matching top-level candidate whose expanded tree
+    // renders it (top). A matching task is suppressed from pagination only when
+    // that tree really contains it, after visibility, the depth limit and the
+    // node cap; otherwise it is its own top-level candidate, so no limit makes a
+    // match disappear and every match is reachable through cursor pages.
+    const placement = {};
+    function placementOf(task) {
+      const id = String(task.id.primaryKey);
+      if (placement[id]) return placement[id];
+      placement[id] = { top: null }; // cycle guard
+      const parentId = parentTaskId(task);
+      const parentTask = parentId ? tasksById[parentId] : null;
+      const base = parentTask ? placementOf(parentTask) : { top: null };
+      const renderedByTop = base.top !== null &&
+        tasksById[base.top] &&
+        renderedTree(tasksById[base.top]).ids[id] === true;
+      let info;
+      if (renderedByTop) {
+        info = { top: base.top };
+      } else {
+        info = { top: filteredIds[id] ? id : null };
+      }
+      placement[id] = info;
+      return info;
+    }
+
     const paginatedTasks = args.showSubtasks === true
-      ? filteredTasks.filter((task) => {
-          let parentId = parentTaskId(task);
-          const visited = {};
-          while (parentId && !visited[parentId]) {
-            visited[parentId] = true;
-            if (filteredIds[parentId]) return false;
-            const parentTask = tasksById[parentId];
-            parentId = parentTask ? parentTaskId(parentTask) : null;
-          }
-          return true;
-        })
+      ? filteredTasks.filter((task) => placementOf(task).top === String(task.id.primaryKey))
       : filteredTasks;
+    // FNV-1a over UTF-16 code units; must match cursorValueHash in
+    // filterTasksCursor.ts.
+    function cursorValueHash(value) {
+      let hash = 0x811c9dc5;
+      for (let index = 0; index < value.length; index += 1) {
+        hash ^= value.charCodeAt(index);
+        hash = Math.imul(hash, 0x01000193) >>> 0;
+      }
+      return ("0000000" + hash.toString(16)).slice(-8);
+    }
+
+    let boundaryValue = continuation ? continuation.lastValue : null;
+    let boundaryId = continuation ? continuation.lastId : null;
+    // Set when a truncated boundary could not be recovered: every value that
+    // starts with this prefix is kept, whatever the sort direction.
+    let fallbackPrefix = null;
+    if (continuation && continuation.lastValueTruncated === true) {
+      // A long sort value was cut to keep the cursor bounded. Recover the exact
+      // value from the boundary task when it is unchanged.
+      const prefix = continuation.lastValue;
+      const boundaryTask = tasksById[continuation.lastId];
+      const current = boundaryTask ? normalizeSortValue(boundaryTask) : null;
+      if (
+        typeof current === "string" &&
+        current.length === continuation.lastValueLength &&
+        current.slice(0, prefix.length) === prefix &&
+        cursorValueHash(current) === continuation.lastValueHash
+      ) {
+        boundaryValue = current;
+      } else {
+        // The boundary task changed or is gone, so the exact boundary is
+        // unknown beyond the prefix. Keep every value that starts with the
+        // prefix plus everything that sorts after the whole prefix range, so the
+        // next page may repeat tasks but never skips one. A single upper bound
+        // such as prefix + U+FFFF would still miss longer names that start with
+        // it in descending order.
+        fallbackPrefix = prefix;
+        boundaryValue = prefix;
+        boundaryId = "";
+      }
+    }
+
+    function isAfterBoundary(task) {
+      const value = normalizeSortValue(task);
+      if (
+        fallbackPrefix !== null &&
+        typeof value === "string" &&
+        value.slice(0, fallbackPrefix.length) === fallbackPrefix
+      ) {
+        return true;
+      }
+      return compareTuple(value, String(task.id.primaryKey), boundaryValue, boundaryId) > 0;
+    }
+
     const remainingTasks = continuation
-      ? paginatedTasks.filter((task) => compareTuple(
-          normalizeSortValue(task),
-          String(task.id.primaryKey),
-          continuation.lastValue,
-          continuation.lastId,
-        ) > 0)
+      ? paginatedTasks.filter(isAfterBoundary)
       : paginatedTasks.slice();
     remainingTasks.sort(compareTasks);
 
     const requestedLimit = Number(args.limit);
     const limit = Number.isFinite(requestedLimit) && requestedLimit > 0 ? requestedLimit : 100;
-    const pageWithLookahead = remainingTasks.slice(0, limit + 1);
-    const hasMore = pageWithLookahead.length > limit;
-    const limitedTasks = pageWithLookahead.slice(0, limit);
+    // The serializer shares one node budget across the page. Stop adding trees
+    // once the next one would not fit, so every tree on the page renders exactly
+    // what placementOf assumed and nothing is cut. The first tree always fits:
+    // renderedTree already caps it at the full budget.
+    const limitedTasks = [];
+    let pageNodes = 0;
+    for (const task of remainingTasks) {
+      if (limitedTasks.length >= limit) break;
+      const nodes = args.showSubtasks === true ? renderedTree(task).nodes : 0;
+      if (limitedTasks.length > 0 && pageNodes + nodes > MAX_TREE_NODES) break;
+      limitedTasks.push(task);
+      pageNodes += nodes;
+    }
+    const hasMore = remainingTasks.length > limitedTasks.length;
 
-    const tasks = limitedTasks.map((task) => {
+    function serializePageTask(task) {
       const serialized = omnifocusMcpSerializeTask(task, args, true);
       serialized.completedDate = formatDate(task.completionDate);
       serialized.createdDate = formatDate(task.added);
       serialized.modifiedDate = formatDate(task.modified);
       return serialized;
-    });
+    }
+    const tasks = limitedTasks.map(serializePageTask);
+
     const lastTask = limitedTasks.length > 0 ? limitedTasks[limitedTasks.length - 1] : null;
 
     return JSON.stringify({

@@ -221,13 +221,52 @@ export function normalizeOmnifocusDumpData(
   return database;
 }
 
+/**
+ * Accept only a successful export. The JXA wrapper reports failures such as a
+ * denied Automation permission as `{ error }`, the OmniJS script as
+ * `{ success: false, error }`, and unparseable output arrives as a string.
+ * Normalizing any of those would turn the failure into an empty database.
+ */
+export function assertDumpData(data: unknown): OmnifocusDumpData {
+  if (typeof data === 'string') {
+    throw new Error(`OmniFocus export returned unexpected output: ${data.slice(0, 200)}`);
+  }
+  if (!data || typeof data !== 'object') {
+    throw new Error('OmniFocus export returned no data');
+  }
+  const record = data as Record<string, unknown>;
+  if (record.success === false || typeof record.error === 'string') {
+    throw new Error(String(record.error || 'OmniFocus export failed'));
+  }
+  if (
+    !Array.isArray(record.tasks) ||
+    !record.projects ||
+    typeof record.projects !== 'object' ||
+    !record.folders ||
+    typeof record.folders !== 'object' ||
+    !record.tags ||
+    typeof record.tags !== 'object'
+  ) {
+    throw new Error('OmniFocus export returned an incomplete database');
+  }
+  return data as OmnifocusDumpData;
+}
+
+export interface DumpDatabaseOptions {
+  /** false also exports completed and dropped tasks, projects, and folders. */
+  hideCompleted?: boolean;
+}
+
 // Main function to dump the database
-export async function dumpDatabase(): Promise<OmnifocusDatabase> {
+export async function dumpDatabase(
+  options: DumpDatabaseOptions = {},
+): Promise<OmnifocusDatabase> {
   try {
     // Execute the OmniFocus script
-    const data = (await executeOmniFocusScript(
-      '@omnifocusDump.js',
-    )) as OmnifocusDumpData;
+    const raw = await executeOmniFocusScript('@omnifocusDump.js', {
+      hideCompleted: options.hideCompleted !== false,
+    });
+    const data = assertDumpData(raw);
     // wait 1 second
     await new Promise((resolve) => setTimeout(resolve, 1000));
     return normalizeOmnifocusDumpData(data);

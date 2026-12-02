@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
+import { decodeFilterTasksCursor, encodeFilterTasksCursor } from './filterTasksCursor.js';
 
 const STATUS = {
   Available: 'AVAILABLE',
@@ -390,6 +391,115 @@ test('filterTasks OmniJS keeps top-level page slots independent of expanded desc
   assert.deepEqual(Array.from(result.tasks[0].children, (item: any) => item.id), ['child']);
 });
 
+/** Every task id in a page, top-level and nested. */
+function allIds(tasks: any[]): string[] {
+  const ids: string[] = [];
+  const walk = (node: any) => {
+    ids.push(node.id);
+    Array.from(node.children || []).forEach(walk);
+  };
+  tasks.forEach(walk);
+  return ids;
+}
+
+// Regression: a matching child was dropped from pagination because its parent
+// matched, but maxSubtaskDepth: 0 kept it out of the parent's tree, so it
+// appeared on no page.
+test('filterTasks OmniJS keeps a matching child that the depth limit does not render', () => {
+  const child = task('child', { name: 'Child' });
+  const parent = task('parent', { name: 'Alpha', children: [child] });
+  const result = runFilter([parent, child], {
+    sortBy: 'name', showSubtasks: true, maxSubtaskDepth: 0,
+  }, NOW);
+  assert.deepEqual(result.tasks.map((item: any) => item.id), ['parent', 'child']);
+  assert.deepEqual(allIds(result.tasks).sort(), ['child', 'parent']);
+});
+
+test('filterTasks OmniJS keeps a matching grandchild below the depth limit', () => {
+  const grandchild = task('grandchild', { name: 'Match grandchild' });
+  const middle = task('middle', { name: 'Other', children: [grandchild] });
+  const parent = task('parent', { name: 'Match parent', children: [middle] });
+  // searchText is the filter's search key; with it, the middle task does not
+  // match and is only expanded context under the parent.
+  const result = runFilter([parent, middle, grandchild], {
+    sortBy: 'name', searchText: 'Match', showSubtasks: true, maxSubtaskDepth: 1,
+  }, NOW);
+  assert.deepEqual(result.tasks.map((item: any) => item.id).sort(), ['grandchild', 'parent']);
+  const parentNode = result.tasks.find((item: any) => item.id === 'parent');
+  assert.deepEqual((parentNode.children || []).map((item: any) => item.id), ['middle']);
+  assert.equal(allIds(result.tasks).filter((id) => id === 'grandchild').length, 1);
+});
+
+function countNodes(tasks: any[]): number {
+  return allIds(tasks).length;
+}
+
+/** Page through filter results with real cursors, returning each page. */
+function pageThrough(tasks: any[], args: Record<string, unknown>): any[] {
+  const options = { sortBy: 'name' as const, sortOrder: 'asc' as const, ...args } as any;
+  const pages: any[] = [];
+  let continuation: any;
+  for (let page = 0; page < 50; page += 1) {
+    const result = runFilter(tasks, { ...options, continuation }, NOW);
+    pages.push(result);
+    if (!result.hasMore) break;
+    const cursor = encodeFilterTasksCursor(options, {
+      sortBy: 'name',
+      sortOrder: 'asc',
+      lastValue: result.lastSortTuple.value,
+      lastId: result.lastSortTuple.id,
+    });
+    continuation = decodeFilterTasksCursor(cursor, options);
+  }
+  return pages;
+}
+
+// Regression: matches the node cap cut from a tree were all appended after the
+// page limit, so limit: 1 could return thousands of extra top-level tasks.
+// They are now ordinary candidates reached through bounded cursor pages.
+test('filterTasks OmniJS pages matches the expansion node cap cut from a tree', () => {
+  const children = Array.from({ length: 503 }, (_, index) =>
+    task(`c${String(index).padStart(3, '0')}`, { name: `Child ${String(index).padStart(3, '0')}` }));
+  const parent = task('parent', { name: 'Alpha', children });
+  const pages = pageThrough([parent, ...children], { limit: 1, showSubtasks: true });
+
+  const first = pages[0];
+  assert.equal(first.tasks.length, 1);
+  assert.equal(first.tasks[0].id, 'parent');
+  assert.equal(first.tasks[0].childrenTruncated, true);
+  assert.equal(first.hasMore, true);
+
+  const ids = pages.flatMap((page) => allIds(page.tasks));
+  // Every match appears exactly once across the pages.
+  assert.equal(new Set(ids).size, ids.length);
+  assert.equal(ids.length, 504);
+  for (const page of pages) {
+    assert.ok(page.tasks.length <= 1, 'top-level tasks per page stay within limit');
+    assert.ok(countNodes(page.tasks) <= 501, 'rendered nodes per page stay within the cap');
+  }
+});
+
+test('filterTasks OmniJS ends a page before a tree that would overflow the shared node cap', () => {
+  const bigChildren = Array.from({ length: 300 }, (_, index) =>
+    task(`a${String(index).padStart(3, '0')}`, { name: `Zeta a ${String(index).padStart(3, '0')}` }));
+  const otherChildren = Array.from({ length: 300 }, (_, index) =>
+    task(`b${String(index).padStart(3, '0')}`, { name: `Zeta b ${String(index).padStart(3, '0')}` }));
+  const first = task('first', { name: 'Alpha', children: bigChildren });
+  const second = task('second', { name: 'Beta', children: otherChildren });
+  const all = [first, second, ...bigChildren, ...otherChildren];
+  const pages = pageThrough(all, { limit: 10, showSubtasks: true });
+
+  assert.deepEqual(pages[0].tasks.map((item: any) => item.id), ['first']);
+  assert.equal(pages[0].tasks[0].childrenTruncated, false);
+  const ids = pages.flatMap((page) => allIds(page.tasks));
+  assert.equal(new Set(ids).size, ids.length);
+  assert.equal(ids.length, all.length);
+  for (const page of pages) {
+    assert.ok(countNodes(page.tasks) <= 510);
+    page.tasks.forEach((item: any) => assert.equal(item.childrenTruncated, false));
+  }
+});
+
 test('filterTasks countOnly uses the identical predicate and returns status aggregates', () => {
   const tasks = [
     task('one', { note: 'has note', status: STATUS.Available }),
@@ -480,4 +590,96 @@ test('filterTasks OmniJS created/modified filters exclude tasks with no dates', 
 
   const modifiedResult = runFilter(tasks, { modifiedAfter: '2026-07-01' }, NOW);
   assert.deepEqual(modifiedResult.tasks.map((item: any) => item.id), ['no-added', 'with-date']);
+});
+
+test('filterTasks OmniJS continues exactly from a truncated long-name cursor', () => {
+  const stem = 'Long '.repeat(800);
+  const tasks = [
+    task('a', { name: `${stem}a` }),
+    task('b', { name: `${stem}b` }),
+    task('c', { name: `${stem}c` }),
+  ];
+  const options = { sortBy: 'name' as const, sortOrder: 'asc' as const, limit: 1 };
+  let continuation: any;
+  const seen: string[] = [];
+  for (let page = 0; page < 3; page += 1) {
+    const result = runFilter(tasks, { ...options, continuation }, NOW);
+    seen.push(...result.tasks.map((item: any) => item.id));
+    if (!result.hasMore) break;
+    const cursor = encodeFilterTasksCursor(options, {
+      sortBy: 'name',
+      sortOrder: 'asc',
+      lastValue: result.lastSortTuple.value,
+      lastId: result.lastSortTuple.id,
+    });
+    assert.ok(cursor.length <= 2048);
+    continuation = decodeFilterTasksCursor(cursor, options);
+    assert.equal(continuation.lastValueTruncated, true);
+  }
+  assert.deepEqual(seen, ['a', 'b', 'c']);
+});
+
+test('filterTasks OmniJS widens a truncated boundary when the boundary task changed', () => {
+  const stem = 'Long '.repeat(800);
+  const tasks = [task('b', { name: `${stem}b` }), task('c', { name: `${stem}c` })];
+  const result = runFilter(tasks, {
+    sortBy: 'name',
+    sortOrder: 'asc',
+    continuation: {
+      sortBy: 'name',
+      sortOrder: 'asc',
+      lastValue: stem.toLowerCase().slice(0, 100),
+      lastId: 'gone',
+      lastValueTruncated: true,
+      lastValueLength: 4001,
+      lastValueHash: '00000000',
+    },
+  }, NOW);
+  // Never skips: every task at or after the prefix comes back.
+  assert.deepEqual(result.tasks.map((item: any) => item.id), ['b', 'c']);
+});
+
+// Regression: the descending fallback used prefix + U+FFFF as its upper bound,
+// so a name that extends past that bound sorted above it and was skipped.
+test('filterTasks OmniJS descending fallback keeps every name that starts with the prefix', () => {
+  const prefix = 'long '.repeat(20);
+  const tasks = [
+    task('edge', { name: `${prefix}\uffffzz` }),
+    task('mid', { name: `${prefix}m` }),
+    task('below', { name: 'aaa' }),
+    task('above', { name: 'zzz' }),
+  ];
+  const result = runFilter(tasks, {
+    sortBy: 'name',
+    sortOrder: 'desc',
+    continuation: {
+      sortBy: 'name',
+      sortOrder: 'desc',
+      lastValue: prefix,
+      lastId: 'gone',
+      lastValueTruncated: true,
+      lastValueLength: prefix.length + 50,
+      lastValueHash: '00000000',
+    },
+  }, NOW);
+  const ids = result.tasks.map((item: any) => item.id);
+  // Values above the whole prefix range were already returned before the
+  // boundary; everything in the prefix range or below it must come back.
+  assert.deepEqual(ids, ['edge', 'mid', 'below']);
+});
+
+test('filterTasks OmniJS filters on project and due-date presence', () => {
+  const tasks = [
+    task('with-project', { projectName: 'Alpha', dueDate: local(2026, 8, 1) }),
+    task('no-project', { projectName: null }),
+    task('undated', { projectName: 'Alpha' }),
+  ];
+  const noProject = runFilter(tasks, { hasProject: false }, NOW);
+  assert.deepEqual(noProject.tasks.map((item: any) => item.id), ['no-project']);
+  const withProject = runFilter(tasks, { hasProject: true }, NOW);
+  assert.deepEqual(withProject.tasks.map((item: any) => item.id).sort(), ['undated', 'with-project']);
+  const undated = runFilter(tasks, { hasDueDate: false }, NOW);
+  assert.deepEqual(undated.tasks.map((item: any) => item.id).sort(), ['no-project', 'undated']);
+  const counted = runFilter(tasks, { hasDueDate: true, countOnly: true }, NOW);
+  assert.equal(counted.total, 1);
 });

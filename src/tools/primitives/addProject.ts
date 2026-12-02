@@ -1,8 +1,7 @@
-import { executeAppleScript } from '../../utils/scriptExecution.js';
 import { appleScriptDateCode } from '../../utils/dateFormatter.js';
 import { buildAppleScriptJsonHelpers } from '../../utils/appleScriptJson.js';
 import { escapeAppleScriptString } from '../../utils/appleScriptString.js';
-import { applyTagsExclusive } from './applyTagsExclusive.js';
+import { runExclusivePass, tagWriteDependencies, type TagWriteDependencies } from './applyTagsExclusive.js';
 
 // Interface for project creation parameters
 export interface AddProjectParams {
@@ -105,18 +104,43 @@ ${datePreamble}
   return script;
 }
 
+export interface AddProjectResult {
+  success: boolean;
+  projectId?: string;
+  /**
+   * True when the project exists in OmniFocus even though success is false (a
+   * step after creation failed). projectId is then set, so callers must not
+   * retry the creation.
+   */
+  created?: boolean;
+  error?: string;
+  removedSiblings?: string[];
+  missingTags?: string[];
+}
+
 /**
  * Add a project to OmniFocus
  */
-export async function addProject(params: AddProjectParams): Promise<{ success: boolean, projectId?: string, error?: string, removedSiblings?: string[], missingTags?: string[] }> {
+export async function addProject(
+  params: AddProjectParams,
+  overrides: Partial<TagWriteDependencies> = {},
+): Promise<AddProjectResult> {
+  const deps = tagWriteDependencies(overrides);
   try {
+    // The AppleScript assigns the first tag with each name, so reject an
+    // ambiguous name before the project is created.
+    const ambiguity = await deps.findAmbiguousTagNames(params.tags || []);
+    if (ambiguity) {
+      return { success: false, error: ambiguity };
+    }
+
     // Generate AppleScript
     const script = generateAppleScript(params);
 
     console.error("Executing AppleScript...");
 
     // Execute AppleScript using temp file (avoids shell escaping issues)
-    const stdout = await executeAppleScript(script);
+    const stdout = await deps.runAppleScript(script);
 
     console.error("AppleScript stdout:", stdout);
 
@@ -137,7 +161,15 @@ export async function addProject(params: AddProjectParams): Promise<{ success: b
 
       // If tags were applied and exclusivity is enabled, enforce mutually exclusive groups.
       if (projectId && tags.length > 0 && exclusiveTags) {
-        const exclusivityResult = await applyTagsExclusive(projectId, tags, 'add');
+        const exclusivityResult = await runExclusivePass(deps.applyTagsExclusive, projectId, tags, 'add');
+        if (exclusivityResult.success === false) {
+          return {
+            success: false,
+            projectId,
+            created: true,
+            error: `Created project ${projectId}, but applying its tags failed: ${exclusivityResult.error || 'unknown error'}`,
+          };
+        }
         return {
           success: true,
           projectId,

@@ -41,6 +41,50 @@
     }
   }
 
+  const SCHEDULE_FIELDS = ["dueDate", "deferDate", "plannedDate"];
+
+  // A repeating task advances its own dates when completed, so restoring it
+  // needs the pre-batch schedule as well as the completion flag.
+  function scheduleSnapshot(task) {
+    const snapshot = {};
+    for (const field of SCHEDULE_FIELDS) {
+      try {
+        const value = task[field];
+        snapshot[field] = value ? value.toISOString() : null;
+      } catch (_error) {
+        snapshot[field] = null;
+      }
+    }
+    return snapshot;
+  }
+
+  function restoreSchedule(task, snapshot) {
+    for (const field of SCHEDULE_FIELDS) {
+      try {
+        const value = snapshot[field] ? new Date(snapshot[field]) : null;
+        const current = task[field] ? task[field].toISOString() : null;
+        if (current !== snapshot[field]) task[field] = value;
+      } catch (_error) {
+        // Continue; verifyRestored reports any field left wrong.
+      }
+    }
+  }
+
+  function sameSchedule(a, b) {
+    return SCHEDULE_FIELDS.every((field) => (a[field] || null) === (b[field] || null));
+  }
+
+  function lookupTask(id) {
+    let task = null;
+    try {
+      if (typeof Task !== "undefined" && Task.byIdentifier) task = Task.byIdentifier(id);
+    } catch (_error) {
+      task = null;
+    }
+    if (!task && typeof flattenedTasks !== "undefined") task = findById(flattenedTasks, id);
+    return task || null;
+  }
+
   function deleteTask(task) {
     try {
       deleteObject(task);
@@ -93,6 +137,7 @@
 
       const before = completionSnapshot(task);
       const repetition = repetitionSnapshot(task);
+      const schedule = repetition ? scheduleSnapshot(task) : null;
 
       let targetCompleted;
       if (item.action === "complete") {
@@ -140,9 +185,85 @@
         action: item.action,
         before,
         repetition,
+        schedule,
         targetCompleted,
         completionDate,
       });
+    }
+
+    // Undo steps 0..lastIndex in reverse, then confirm every requested id is
+    // back in its pre-batch state before claiming a restore.
+    function rollback(lastIndex, code, message) {
+      const residual = [];
+      for (let restore = lastIndex; restore >= 0; restore -= 1) {
+        const step = plan[restore];
+        if (step.action === "unchanged") continue;
+
+        if (step.action === "complete" && step.advancedInPlace) {
+          // Delete only a clone this batch is known to have created.
+          if (step.createdTask) {
+            if (!deleteTask(step.createdTask)) residual.push(primaryKey(step.createdTask));
+          } else {
+            residual.push(primaryKey(step.completedTask));
+          }
+          restoreSchedule(step.task, step.schedule);
+          if (!!step.task.completed !== step.before.completed) {
+            restoreCompletionState(step.task, step.before);
+          }
+          continue;
+        }
+
+        restoreCompletionState(step.task, step.before);
+        if (step.schedule) restoreSchedule(step.task, step.schedule);
+        if (step.createdTask && !deleteTask(step.createdTask)) {
+          residual.push(primaryKey(step.createdTask));
+        }
+      }
+
+      const unconfirmed = [];
+      for (let check = 0; check <= lastIndex; check += 1) {
+        const step = plan[check];
+        if (step.action === "unchanged") continue;
+        const current = lookupTask(step.taskId);
+        if (!current) {
+          unconfirmed.push(`${step.taskId}: no longer exists`);
+          continue;
+        }
+        const restoredState = completionSnapshot(current);
+        if (restoredState.completed !== step.before.completed) {
+          unconfirmed.push(`${step.taskId}: completion state not restored`);
+          continue;
+        }
+        // A task that was completed before the batch must also keep its
+        // original completion date, not the time of the rollback.
+        if (step.before.completed && step.before.completionDate) {
+          const expected = new Date(step.before.completionDate).getTime();
+          const actual = restoredState.completionDate
+            ? new Date(restoredState.completionDate).getTime()
+            : null;
+          if (actual === null || Math.abs(actual - expected) > 1000) {
+            unconfirmed.push(`${step.taskId}: completion date not restored`);
+            continue;
+          }
+        }
+        if (step.schedule && !sameSchedule(scheduleSnapshot(current), step.schedule)) {
+          unconfirmed.push(`${step.taskId}: schedule not restored`);
+        }
+      }
+
+      if (unconfirmed.length > 0 || residual.length > 0) {
+        return fail(
+          "COMPLETION_RESTORE_UNCONFIRMED",
+          `${message}. Restore could not be confirmed${unconfirmed.length ? `: ${unconfirmed.join("; ")}` : ""}`,
+          {
+            restored: false,
+            residualTaskIds: residual.filter(Boolean),
+            recovery: "Check the listed tasks in OmniFocus; residual task IDs were created by this batch and may need to be deleted by hand.",
+          },
+        );
+      }
+
+      return fail(code, message, { restored: true });
     }
 
     // Execute all actions
@@ -168,24 +289,26 @@
           const returnedTask = step.completionDate
             ? step.task.markComplete(step.completionDate)
             : step.task.markComplete();
-          const completedTask = returnedTask || step.task;
-          step.completedTask = completedTask;
 
-          if (step.repetition) {
-            let generatedTask = returnedTask && returnedTask !== step.task
-              ? step.task
-              : null;
-            if (!generatedTask && taskIdsBefore && typeof flattenedTasks !== "undefined") {
-              generatedTask = flattenedTasks.find(
+          if (step.repetition && returnedTask && returnedTask !== step.task) {
+            // OmniJS completes a clone of a repeating task and returns it; the
+            // requested task keeps its id and advances to the next occurrence.
+            step.completedTask = returnedTask;
+            step.advancedInPlace = true;
+            const cloneId = primaryKey(returnedTask);
+            if (taskIdsBefore && cloneId && !taskIdsBefore.has(cloneId)) {
+              step.createdTask = returnedTask;
+            }
+          } else {
+            step.completedTask = step.task;
+            if (step.repetition && taskIdsBefore && typeof flattenedTasks !== "undefined") {
+              const generated = flattenedTasks.find(
                 (task) => !taskIdsBefore.has(primaryKey(task)),
               ) || null;
-            }
-            if (generatedTask && generatedTask !== completedTask) {
-              generatedTasks.push({
-                originalTaskId: step.taskId,
-                generated: generatedTask,
-                completed: completedTask,
-              });
+              if (generated) {
+                step.createdTask = generated;
+                generatedTasks.push({ originalTaskId: step.taskId, generated });
+              }
             }
           }
         } else if (step.action === "incomplete") {
@@ -198,22 +321,10 @@
           before: step.before,
         });
       } catch (error) {
-        // Restore all previous changes in reverse order
-        for (let restore = index - 1; restore >= 0; restore -= 1) {
-          const prev = plan[restore];
-          if (prev.action === "unchanged") continue;
-          restoreCompletionState(prev.completedTask || prev.task, prev.before);
-        }
-
-        // Delete generated tasks
-        for (const gen of generatedTasks) {
-          deleteTask(gen.generated);
-        }
-
-        return fail(
+        return rollback(
+          index - 1,
           "COMPLETION_FAILED_RESTORED",
           `Failed to ${step.action} task ${step.taskId}: ${String(error)}`,
-          { restored: true },
         );
       }
     }
@@ -265,16 +376,26 @@
       let generatedTaskId = null;
       let nextOccurrence = null;
       const gen = generatedTasks.find((candidate) => candidate.originalTaskId === result.taskId);
-      if (gen) {
-        generatedTaskId = primaryKey(gen.generated);
-        try {
-          const rule = gen.generated.repetitionRule;
-          if (rule) {
-            const next = rule.firstDateAfterDate(new Date());
-            nextOccurrence = next ? next.toISOString() : null;
+      // With clone semantics the requested task itself is the next occurrence.
+      const nextTask = gen ? gen.generated : (step.advancedInPlace ? step.task : null);
+      if (gen) generatedTaskId = primaryKey(gen.generated);
+      if (nextTask) {
+        // Report the date OmniFocus actually scheduled on the next occurrence.
+        // Computing it from the rule relative to now can disagree with the
+        // anchor OmniFocus advanced to; the rule is only a fallback for a next
+        // task that carries no dates.
+        const scheduled = scheduleSnapshot(nextTask);
+        nextOccurrence = scheduled.dueDate || scheduled.deferDate || scheduled.plannedDate || null;
+        if (!nextOccurrence) {
+          try {
+            const rule = nextTask.repetitionRule;
+            if (rule) {
+              const next = rule.firstDateAfterDate(new Date());
+              nextOccurrence = next ? next.toISOString() : null;
+            }
+          } catch (_error) {
+            nextOccurrence = null;
           }
-        } catch (_error) {
-          nextOccurrence = null;
         }
       }
 
@@ -288,22 +409,10 @@
     }
 
     if (mismatches.length > 0) {
-      // Restore all in reverse order
-      for (let restore = plan.length - 1; restore >= 0; restore -= 1) {
-        const step = plan[restore];
-        if (step.action === "unchanged") continue;
-        restoreCompletionState(step.completedTask || step.task, step.before);
-      }
-
-      // Delete generated tasks
-      for (const gen of generatedTasks) {
-        deleteTask(gen.generated);
-      }
-
-      return fail(
+      return rollback(
+        plan.length - 1,
         "COMPLETION_VERIFICATION_FAILED_RESTORED",
         `Verification failed: ${mismatches.join("; ")}`,
-        { restored: true },
       );
     }
 

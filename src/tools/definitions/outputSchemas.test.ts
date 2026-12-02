@@ -182,25 +182,37 @@ test('batch_add_items output schema carries per-item success and failure', () =>
   // This is the one batch tool that reports partial success.
   const parsed = batchAddItems.outputSchema.parse({
     addedCount: 1,
-    failedCount: 1,
+    createdCount: 2,
+    failedCount: 2,
     results: [
-      { type: 'task', name: 'Ok', success: true, id: 'task-1', error: null },
-      { type: 'project', name: 'Bad', success: false, id: null, error: 'boom' },
+      { type: 'task', name: 'Ok', success: true, created: true, id: 'task-1', error: null },
+      { type: 'project', name: 'Bad', success: false, created: false, id: null, error: 'boom' },
+      { type: 'task', name: 'Tagged', success: false, created: true, id: 'task-2', error: 'tag pass failed' },
     ],
   });
   assert.equal(parsed.addedCount, 1);
   assert.equal(parsed.results[1].id, null);
+  assert.equal(parsed.results[2].id, 'task-2');
 });
 
 test('batch_add_items output schema rejects a missing id key', () => {
   // `id` is nullable but not optional: omitting it would hide whether the item
   // produced an object.
-  assert.throws(() =>
-    batchAddItems.outputSchema.parse({
-      addedCount: 1,
-      failedCount: 0,
-      results: [{ type: 'task', name: 'Ok', success: true, error: null }],
-    }),
+  // Every other required field is present, so only the missing id can fail.
+  const valid = {
+    addedCount: 1,
+    createdCount: 1,
+    failedCount: 0,
+    results: [{ type: 'task', name: 'Ok', success: true, created: true, id: 'task-1', error: null }],
+  };
+  assert.doesNotThrow(() => batchAddItems.outputSchema.parse(valid));
+
+  const { id: _omitted, ...withoutId } = valid.results[0];
+  const result = batchAddItems.outputSchema.safeParse({ ...valid, results: [withoutId] });
+  assert.equal(result.success, false);
+  assert.deepEqual(
+    result.error?.issues.map((issue) => issue.path.join('.')),
+    ['results.0.id'],
   );
 });
 

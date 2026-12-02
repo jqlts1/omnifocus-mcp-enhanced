@@ -89,17 +89,106 @@
       return !!actualParent && actualParent.id.primaryKey === destination.object.id.primaryKey;
     }
     if (!task.containingProject) return false;
-    return task.containingProject.id.primaryKey === destination.object.id.primaryKey;
+    if (task.containingProject.id.primaryKey !== destination.object.id.primaryKey) return false;
+    // The destination is the project's top level, so a task nested under
+    // another task in the same project still needs to move. OmniJS may report
+    // a top-level task's parent as the project's own root task.
+    const actualParent = parentTask(task);
+    return !actualParent || isProjectRootTask(actualParent, destination.object);
+  }
+
+  function isProjectRootTask(candidate, project) {
+    try {
+      return !!(project && project.task && candidate.id.primaryKey === project.task.id.primaryKey);
+    } catch (error) {
+      return false;
+    }
+  }
+
+  function toArray(collection) {
+    if (!collection) return null;
+    if (Array.isArray(collection)) return collection.slice();
+    if (typeof collection.length !== "number") return null;
+    const copied = [];
+    for (let index = 0; index < collection.length; index += 1) copied.push(collection[index]);
+    return copied;
+  }
+
+  // Ordered children of a location, or null when they cannot be read.
+  function childrenOf(location) {
+    try {
+      if (location.kind === "inbox") return toArray(inbox);
+      const container = location.object;
+      return toArray(container.children) || toArray(container.tasks);
+    } catch (error) {
+      return null;
+    }
+  }
+
+  function idOf(task) {
+    return task.id.primaryKey;
+  }
+
+  // Record where each task sits among its siblings before anything moves, so a
+  // rollback can put it back in place rather than at the end of its container.
+  // Order matters: in a sequential project it decides which action is next.
+  function recordOriginalPosition(plan) {
+    const siblings = childrenOf(plan.original);
+    plan.originalSiblings = siblings;
+    plan.originalIndex = siblings ? siblings.findIndex((item) => idOf(item) === idOf(plan.task)) : -1;
+  }
+
+  function orderRestored(plan) {
+    if (!plan.originalSiblings || plan.originalIndex < 0) return true;
+    const current = childrenOf(plan.original);
+    if (!current) return false;
+    const expected = plan.originalSiblings.map(idOf);
+    const actual = current.map(idOf).filter((id) => expected.indexOf(id) >= 0);
+    return actual.join("\u0000") === expected.join("\u0000");
   }
 
   function rollback(plans) {
     const failures = [];
+    const failed = new Set();
+    const note = (plan, error) => {
+      if (failed.has(plan)) return;
+      failed.add(plan);
+      failures.push(`${plan.task.name}: ${String(error)}`);
+    };
+
+    // Phase 1: put every task back in its original container, in reverse
+    // execution order. A later move may have nested a task's original parent
+    // inside that task; undoing the later move first takes the parent out
+    // again, so the earlier task can return to it.
     for (let index = plans.length - 1; index >= 0; index -= 1) {
-      const plan = plans[index];
       try {
-        moveTo(plan.task, plan.original);
+        moveTo(plans[index].task, plans[index].original);
       } catch (error) {
-        failures.push(`${plan.task.name}: ${String(error)}`);
+        note(plans[index], error);
+      }
+    }
+
+    // Phase 2: restore sibling order once every task is home. Working from the
+    // highest original index down, each task goes before its next original
+    // sibling, which either never moved or has already been placed.
+    const failedIds = new Set([...failed].map((plan) => idOf(plan.task)));
+    const ordered = plans
+      .filter((plan) => !failed.has(plan) && plan.originalSiblings && plan.originalIndex >= 0)
+      .sort((a, b) => b.originalIndex - a.originalIndex);
+    for (const plan of ordered) {
+      const next = plan.originalSiblings[plan.originalIndex + 1];
+      if (!next || !next.before || failedIds.has(idOf(next))) continue;
+      try {
+        moveTasks([plan.task], next.before);
+      } catch (error) {
+        note(plan, error);
+      }
+    }
+
+    for (const plan of plans) {
+      if (failed.has(plan)) continue;
+      if (!locationMatches(plan.task, plan.original) || !orderRestored(plan)) {
+        failures.push(`${plan.task.name}: original position not restored`);
       }
     }
     return failures;
@@ -159,6 +248,7 @@
     }
 
     const changedPlans = plans.filter((plan) => !locationMatches(plan.task, plan.destination));
+    changedPlans.forEach(recordOriginalPosition);
     const movedPlans = [];
     try {
       for (const plan of changedPlans) {

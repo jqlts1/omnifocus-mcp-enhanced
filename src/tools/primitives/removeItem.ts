@@ -5,19 +5,25 @@ import { escapeAppleScriptString } from '../../utils/appleScriptString.js';
 // Interface for item removal parameters
 export interface RemoveItemParams {
   id?: string;          // ID of the task or project to remove
-  name?: string;        // Name of the task or project to remove (as fallback if ID not provided)
+  name?: string;        // Name of the task or project to remove; used only when no ID is provided
   itemType: 'task' | 'project'; // Type of item to remove
 }
 
 /**
  * Generate pure AppleScript for item removal
  */
-function generateAppleScript(params: RemoveItemParams): string {
+export function generateAppleScript(params: RemoveItemParams): string {
   // Sanitize and prepare parameters for AppleScript
   const id = params.id ? escapeAppleScriptString(params.id) : '';
   const name = params.name ? escapeAppleScriptString(params.name) : '';
   const itemType = params.itemType;
   const jsonHelpers = buildAppleScriptJsonHelpers();
+
+  // An id field that is present but blank never resolved; refuse it rather than
+  // falling through to a name lookup that could delete a different item.
+  if (params.id !== undefined && params.id !== null && params.id.trim() === '') {
+    return `return "{\\\"success\\\":false,\\\"error\\\":\\\"id must not be blank; omit it to remove by name\\\"}"`;
+  }
 
   // Verify we have at least one identifier
   if (!id && !name) {
@@ -34,31 +40,28 @@ ${jsonHelpers}
         set foundItem to missing value
 `;
 
-  // Add ID search if provided
+  const singularTypeLabel = itemType === 'task' ? 'task' : 'project';
+
   if (id) {
+    // A supplied ID is authoritative: never fall back to a name lookup, because a
+    // stale ID plus the original name would otherwise delete a different item.
     script += `
-        -- Try to find by ID first
         try
           set foundItem to first ${itemType === 'task' ? 'flattened task' : 'flattened project'} where id = "${id}"
         end try
-`;
-  }
-
-  // Add name search if provided (and no ID or as fallback)
-  if (!id && name) {
-    script += `
-        -- Find by name
-        try
-          set foundItem to first ${itemType === 'task' ? 'flattened task' : 'flattened project'} where name = "${name}"
-        end try
-`;
-  } else if (id && name) {
-    script += `
-        -- If ID search failed, try to find by name as fallback
         if foundItem is missing value then
-          try
-            set foundItem to first ${itemType === 'task' ? 'flattened task' : 'flattened project'} where name = "${name}"
-          end try
+          return "{\\\"success\\\":false,\\\"error\\\":\\"" & my jsonEscape("No ${singularTypeLabel} found with id: ${id}") & "\\\"}"
+        end if
+`;
+  } else {
+    // Name-only removal must resolve to exactly one item.
+    script += `
+        set nameMatches to (every ${itemType === 'task' ? 'flattened task' : 'flattened project'} where name = "${name}")
+        set nameMatchCount to count of nameMatches
+        if nameMatchCount = 1 then
+          set foundItem to item 1 of nameMatches
+        else if nameMatchCount > 1 then
+          return "{\\\"success\\\":false,\\\"error\\\":\\"" & my jsonEscape("Ambiguous ${singularTypeLabel} name: ${name}. Multiple matches found; please use id.") & "\\\"}"
         end if
 `;
   }

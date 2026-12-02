@@ -115,13 +115,39 @@ export const schema = inputSchema.superRefine((args, ctx) => {
  * required field and each payload field is optional. A caller reads `action`
  * first and then the fields that action produces.
  */
+const folderDetailSchema = folderSchema.extend({
+  subfolders: z
+    .array(
+      z.object({
+        id: z.string().describe('Stable OmniFocus folder ID'),
+        name: z.string(),
+        status: z.string(),
+      }),
+    )
+    .optional()
+    .describe('Direct subfolders, as the text lists them'),
+  projects: z
+    .array(
+      z.object({
+        id: z.string().describe('Stable OmniFocus project ID'),
+        name: z.string(),
+        status: z.string(),
+        remainingTaskCount: z.number().int(),
+      }),
+    )
+    .optional()
+    .describe('Projects directly inside the folder, as the text lists them'),
+});
+
 export const outputSchema = z.object({
   action: z.enum(['list', 'get', 'add', 'edit', 'remove']),
   folders: z
     .array(folderSchema)
     .optional()
     .describe('list: the folders the text lists'),
-  folder: folderSchema.optional().describe('get: the folder that was read'),
+  folder: folderDetailSchema
+    .optional()
+    .describe('get: the folder that was read, with its subfolders and projects'),
   folderId: z
     .string()
     .optional()
@@ -234,6 +260,17 @@ export function createHandler(dependencies: FolderDependencies) {
                 name: folder.name,
                 status: folder.status,
                 parentFolderID: folder.parentFolderID ?? null,
+                subfolders: folder.subfolders.map((subfolder) => ({
+                  id: subfolder.id,
+                  name: subfolder.name,
+                  status: subfolder.status,
+                })),
+                projects: folder.projects.map((project) => ({
+                  id: project.id,
+                  name: project.name,
+                  status: project.status,
+                  remainingTaskCount: project.remainingTaskCount,
+                })),
               },
             },
           };
@@ -249,6 +286,20 @@ export function createHandler(dependencies: FolderDependencies) {
                 {
                   type: 'text' as const,
                   text: `Failed to create folder: ${result.error}`,
+                },
+              ],
+              isError: true,
+            };
+          }
+          if (!result.folderId) {
+            // OmniFocus reported success without an ID. The folder may exist,
+            // but it cannot be verified or referenced, so this is not a usable
+            // success.
+            return {
+              content: [
+                {
+                  type: 'text' as const,
+                  text: `Created folder "${args.name}" but OmniFocus returned no folder ID, so it cannot be verified or referenced. Check OmniFocus for a folder with this name before retrying.`,
                 },
               ],
               isError: true,

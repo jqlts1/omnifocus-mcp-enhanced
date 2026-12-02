@@ -119,7 +119,7 @@ When a filtered result has more tasks, `filter_tasks` returns an opaque next cur
 }
 ```
 
-Changing filters or sorting invalidates the cursor. `limit`, `outputMode`, and task-tree rendering may change between pages. Each page reads current OmniFocus state, so pagination is real-time best effort rather than a snapshot.
+Changing filters or sorting invalidates the cursor, and so does changing subtask expansion: `showSubtasks`, and `maxSubtaskDepth` while expansion is on, decide which matches are paginated, so they are bound to the cursor. `limit` and `outputMode` may change between pages. Each page reads current OmniFocus state, so pagination is real-time best effort rather than a snapshot.
 
 ### 4. 🌟 **NEW: Native Custom Perspective Access**
 
@@ -630,7 +630,7 @@ manage_task_notifications {"action": "remove", "taskName": "Submit report", "rem
 
 ## 📤 Structured Output
 
-Eleven of the 26 tools return MCP `structuredContent` alongside their text, so a
+16 of the 26 tools return MCP `structuredContent` alongside their text, so a
 client can read stable IDs and per-item outcomes as data instead of parsing the
 rendered prose. The text is unchanged — both are returned, and a client that
 ignores structured output sees exactly what it saw before.
@@ -647,7 +647,12 @@ ignores structured output sees exactly what it saw before.
 | `batch_complete_tasks` | `items[]` with status, completion date, and any generated repeating instance |
 | `batch_move_tasks` | `movedCount`, `unchangedCount`, `results[]` |
 | `batch_remove_items` | `removedCount`, `results[]` with cascade counts |
-| `batch_add_items` | `addedCount`, `failedCount`, `results[]` with a per-item `id` or `error` |
+| `batch_add_items` | `addedCount`, `createdCount`, `failedCount`, `results[]` with a per-item `created` flag, the `id` whenever the item exists (including when a later step failed), and any `error` |
+| `add_omnifocus_task` | `taskId`, plus `removedSiblings`, `missingTags`, and the applied `repetition` |
+| `add_project` | `projectId`, plus `removedSiblings` and `missingTags` |
+| `create_project_from_outline` | `projectId`, `taskCount`, `items[]`, and `affectedPaths` |
+| `duplicate_task` | `newTaskId`, `name`, `childrenCount` |
+| `mark_projects_reviewed` | `reviewedAt`, `count`, `projects[]` for the existing projects it updated |
 
 A `filter_tasks` response, abbreviated:
 
@@ -676,7 +681,10 @@ Two details worth knowing:
   `action` is the only field always present and the rest are optional. Read
   `action`, then the fields that action produces.
 
-The remaining 15 tools still return text only. `dump_database` is an export
+The remaining 10 tools still return text only. `dump_database` is an export
 format rather than a result you select from, `read_task_attachment` returns image
-content, and the rest are single-item writes whose text already states the ID
-they affected.
+content, `get_task_by_id` is a single-task read, and `manage_perspectives` and
+`manage_task_notifications` (including its `add` action) report in text. The
+rest are single-item writes that confirm in text: `append_to_note` includes the
+item's ID, `edit_item`, `move_task` and `remove_item` name the item, and
+`set_repetition_rule` reports the rule it set or cleared.

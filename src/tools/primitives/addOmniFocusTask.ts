@@ -1,8 +1,7 @@
-import { executeAppleScript } from '../../utils/scriptExecution.js';
 import { appleScriptDateCode } from '../../utils/dateFormatter.js';
 import { buildAppleScriptJsonHelpers } from '../../utils/appleScriptJson.js';
 import { escapeAppleScriptString } from '../../utils/appleScriptString.js';
-import { applyTagsExclusive } from './applyTagsExclusive.js';
+import { runExclusivePass, tagWriteDependencies, type TagWriteDependencies } from './applyTagsExclusive.js';
 import { removeItem } from './removeItem.js';
 import { setRepetitionRule } from './setRepetitionRule.js';
 import type { RepetitionErrorCode, RepetitionInput } from './repetitionRule.js';
@@ -184,6 +183,12 @@ async function validateParentTaskParams(
 export interface AddOmniFocusTaskResult {
   success: boolean;
   taskId?: string;
+  /**
+   * True when the task exists in OmniFocus even though success is false (a
+   * step after creation failed). taskId is then set, so callers must not retry
+   * the creation.
+   */
+  created?: boolean;
   error?: string;
   code?: RepetitionErrorCode;
   removedSiblings?: string[];
@@ -201,14 +206,21 @@ export interface AddOmniFocusTaskResult {
  * Apply the confirmed recurrence to a freshly created task. A failure leaves a task whose
  * recurrence the user never approved, so the task is removed again before reporting.
  */
+/** The repetition step's writes, injectable so tests never touch OmniFocus. */
+export interface CreationRepetitionDependencies {
+  setRepetitionRule: typeof setRepetitionRule;
+  removeItem: typeof removeItem;
+}
+
 async function applyCreationRepetition(
   taskId: string,
   repetition: RepetitionInput,
+  deps: CreationRepetitionDependencies = { setRepetitionRule, removeItem },
 ): Promise<
   | { failure: AddOmniFocusTaskResult }
   | { applied: NonNullable<AddOmniFocusTaskResult['repetition']> }
 > {
-  const result = await setRepetitionRule({ taskId, ...repetition });
+  const result = await deps.setRepetitionRule({ taskId, ...repetition });
   if (result.success) {
     return {
       applied: {
@@ -221,7 +233,7 @@ async function applyCreationRepetition(
     };
   }
 
-  const removal = await removeItem({ id: taskId, itemType: 'task' });
+  const removal = await deps.removeItem({ id: taskId, itemType: 'task' });
   const cleanup = removal.success
     ? 'The created task was removed.'
     : `The created task ${taskId} could not be removed automatically.`;
@@ -231,13 +243,21 @@ async function applyCreationRepetition(
       success: false,
       code: result.code,
       error: `${result.error || 'Failed to set repetition rule'} ${cleanup}`,
+      // A task that could not be removed still exists; report it as created.
+      ...(removal.success ? {} : { taskId, created: true }),
     },
   };
 }
 
 export async function addOmniFocusTask(
   params: AddOmniFocusTaskParams,
+  overrides: Partial<TagWriteDependencies & CreationRepetitionDependencies> = {},
 ): Promise<AddOmniFocusTaskResult> {
+  const deps = tagWriteDependencies(overrides);
+  const repetitionDeps: CreationRepetitionDependencies = {
+    setRepetitionRule: overrides.setRepetitionRule ?? setRepetitionRule,
+    removeItem: overrides.removeItem ?? removeItem,
+  };
   try {
     // Validate parent task parameters
     const validation = await validateParentTaskParams(params);
@@ -248,6 +268,13 @@ export async function addOmniFocusTask(
       };
     }
 
+    // The AppleScript assigns the first tag with each name, so reject an
+    // ambiguous name before the task is created.
+    const ambiguity = await deps.findAmbiguousTagNames(params.tags || []);
+    if (ambiguity) {
+      return { success: false, error: ambiguity };
+    }
+
     // Generate AppleScript
     const script = generateAppleScript(params);
 
@@ -256,7 +283,7 @@ export async function addOmniFocusTask(
     console.error('Executing AppleScript...');
 
     // Execute AppleScript using temp file (avoids shell escaping issues)
-    const stdout = await executeAppleScript(script);
+    const stdout = await deps.runAppleScript(script);
 
     console.error('AppleScript stdout:', stdout);
 
@@ -278,17 +305,39 @@ export async function addOmniFocusTask(
       // If tags were applied and exclusivity is enabled, enforce mutually exclusive groups.
       const exclusivity =
         taskId && tags.length > 0 && exclusiveTags
-          ? await applyTagsExclusive(taskId, tags, 'add')
+          ? await runExclusivePass(deps.applyTagsExclusive, taskId, tags, 'add')
+          : null;
+      const tagError =
+        exclusivity && exclusivity.success === false
+          ? exclusivity.error || 'unknown error'
           : null;
 
+      // The confirmed repetition is applied even when the tag step failed, so a
+      // task the user approved as repeating is never left as a one-off without
+      // saying so. A repetition failure keeps its own cleanup (remove the task).
       let repetition: AddOmniFocusTaskResult['repetition'];
       if (taskId && params.repetition) {
         const outcome = await applyCreationRepetition(
           taskId,
           params.repetition,
+          repetitionDeps,
         );
-        if ('failure' in outcome) return outcome.failure;
+        if ('failure' in outcome) {
+          return tagError
+            ? { ...outcome.failure, error: `${outcome.failure.error} Applying its tags had also failed: ${tagError}` }
+            : outcome.failure;
+        }
         repetition = outcome.applied;
+      }
+
+      if (tagError) {
+        return {
+          success: false,
+          taskId,
+          created: true,
+          repetition,
+          error: `Created task ${taskId}${repetition ? ' with its repetition rule' : ''}, but applying its tags failed: ${tagError}`,
+        };
       }
 
       return {

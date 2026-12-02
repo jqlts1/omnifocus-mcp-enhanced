@@ -111,21 +111,29 @@
           tags: {}
         };
     
+        // hideCompleted: false asks for completed and dropped items too. The
+        // formatter cannot show what this export leaves out, so the filter has
+        // to be switched off here.
+        const showCompleted =
+          typeof injectedArgs !== "undefined" && injectedArgs.hideCompleted === false;
+
         // Filter active projects first to avoid unnecessary processing
-        const activeProjects = flattenedProjects.filter(project => 
-          project.status !== Project.Status.Done && 
-          project.status !== Project.Status.Dropped
+        const activeProjects = flattenedProjects.filter(project =>
+          showCompleted ||
+          (project.status !== Project.Status.Done &&
+          project.status !== Project.Status.Dropped)
         );
-        
+
         // Pre-filter active tasks to avoid repeated filtering
-        const activeTasks = flattenedTasks.filter(task => 
-          task.taskStatus !== Task.Status.Completed && 
-          task.taskStatus !== Task.Status.Dropped
+        const activeTasks = flattenedTasks.filter(task =>
+          showCompleted ||
+          (task.taskStatus !== Task.Status.Completed &&
+          task.taskStatus !== Task.Status.Dropped)
         );
-        
+
         // Pre-filter active folders
-        const activeFolders = flattenedFolders.filter(folder => 
-          folder.status !== Folder.Status.Dropped
+        const activeFolders = flattenedFolders.filter(folder =>
+          showCompleted || folder.status !== Folder.Status.Dropped
         );
         
         // Pre-filter active tags
@@ -213,6 +221,19 @@
           }
         });
     
+        // Link every exported project to its folder here rather than from the
+        // task loop: a project with no exported tasks (empty, or completed and
+        // dropped with hideCompleted: false) would otherwise never be linked,
+        // and the formatter renders nested projects only through this link.
+        projectsMap.forEach((project) => {
+          if (project.folderID && foldersMap.has(project.folderID)) {
+            const folder = foldersMap.get(project.folderID);
+            if (!folder.projects.includes(project.id)) {
+              folder.projects.push(project.id);
+            }
+          }
+        });
+
         console.log(`Processing ${activeTasks.length} active tasks...`);
         
         // Process tasks with an optimized approach
@@ -262,15 +283,6 @@
               // Add task ID to associated project (if it exists)
               if (projectID && projectsMap.has(projectID)) {
                 projectsMap.get(projectID).tasks.push(taskData.id);
-                
-                // Update folder-project relationship (only once per project)
-                const project = projectsMap.get(projectID);
-                if (project.folderID && foldersMap.has(project.folderID)) {
-                  const folder = foldersMap.get(project.folderID);
-                  if (!folder.projects.includes(project.id)) {
-                    folder.projects.push(project.id);
-                  }
-                }
               }
     
               // Add task ID to associated tags

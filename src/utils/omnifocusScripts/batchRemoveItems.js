@@ -52,6 +52,27 @@
     }
   }
 
+  // Ids of every task that deleting this item also deletes.
+  function cascadeIds(plan) {
+    const ids = new Set();
+    const stack = plan.itemType === "task"
+      ? directTaskChildren(plan.object)
+      : (() => {
+        try {
+          return Array.from(plan.object.flattenedTasks || []);
+        } catch (_error) {
+          return [];
+        }
+      })();
+    while (stack.length > 0) {
+      const child = stack.pop();
+      if (!child || ids.has(child.id.primaryKey)) continue;
+      ids.add(child.id.primaryKey);
+      stack.push(...directTaskChildren(child));
+    }
+    return ids;
+  }
+
   function stillExists(plan) {
     return plan.itemType === "task"
       ? !!taskById(plan.id)
@@ -104,14 +125,40 @@
       });
     }
 
+    // A requested task inside another requested project or task is removed by
+    // that ancestor's cascade. Deleting it separately would act on a stale
+    // handle after the ancestor is gone, so delete only the ancestor and rely on
+    // verification to confirm every requested id disappeared.
+    // Walk each item's subtree once. Recomputing it inside the lookup re-read
+    // every other item's subtree through the OmniJS bridge for each task.
+    const hasTaskPlan = plans.some((plan) => plan.itemType === "task");
+    const cascades = new Map(hasTaskPlan ? plans.map((plan) => [plan, cascadeIds(plan)]) : []);
+    for (const plan of plans) {
+      if (plan.itemType !== "task") continue;
+      const ancestor = plans.find((other) => other !== plan && cascades.get(other).has(plan.id));
+      if (ancestor) plan.coveredBy = ancestor;
+    }
+
+    function rootOf(plan) {
+      let current = plan;
+      while (current.coveredBy) current = current.coveredBy;
+      return current;
+    }
+
     const deletedPlans = [];
+    // Everything actually removed so far: direct deletions plus the requested
+    // items their cascades took with them.
+    const removedPlans = () => plans.filter(
+      (plan) => deletedPlans.includes(plan) || (plan.coveredBy && deletedPlans.includes(rootOf(plan))),
+    );
     try {
       for (const plan of plans) {
+        if (plan.coveredBy) continue;
         deleteObject(plan.object);
         deletedPlans.push(plan);
       }
     } catch (error) {
-      const rollbackFailures = rollback(deletedPlans);
+      const rollbackFailures = rollback(removedPlans());
       const rollbackText = rollbackFailures.length > 0
         ? ` Rollback failed for: ${rollbackFailures.join("; ")}`
         : " Completed deletions were restored.";
@@ -122,7 +169,7 @@
 
     const mismatches = plans.filter(stillExists);
     if (mismatches.length > 0) {
-      const rollbackFailures = rollback(deletedPlans);
+      const rollbackFailures = rollback(removedPlans());
       const rollbackText = rollbackFailures.length > 0
         ? ` Rollback failed for: ${rollbackFailures.join("; ")}`
         : " The batch was restored.";

@@ -45,7 +45,13 @@ export function buildRepetitionRuleString(params: {
 }): string {
   let ruleString = params.ruleString || 'FREQ=WEEKLY';
   ruleString = ruleString.trim().replace(/^RRULE:/i, '');
-  ruleString = ruleString.replace(/;?(COUNT|UNTIL)=[^;]*/gi, '');
+  // Keep the end condition already in the rule unless the caller overrides it.
+  // COUNT and UNTIL are alternative end conditions, so an override of either
+  // replaces both.
+  const overridesEnd = Boolean((params.count && params.count > 0) || params.endDate);
+  if (overridesEnd) {
+    ruleString = ruleString.replace(/;?(COUNT|UNTIL)=[^;]*/gi, '');
+  }
 
   if (params.count && params.count > 0) {
     ruleString += `;COUNT=${params.count}`;

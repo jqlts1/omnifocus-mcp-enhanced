@@ -121,3 +121,22 @@ test('manage_tags rejects invalid arguments before mutation', async () => {
   assert.match(result.content[0].text, /newName, newStatus, or newParentTagName/);
   assert.deepEqual(calls, []);
 });
+
+// Regression: an add that reported success without a tagId returned
+// "id: undefined" as a success, leaving the caller nothing to reference.
+test('manage_tags add without a tagId is an error, not a success', async () => {
+  const { dependencies } = stubDependencies();
+  dependencies.addTag = async () =>
+    ({ success: true, name: 'Deep Work' }) as unknown as {
+      success: boolean;
+      tagId: string;
+      name: string;
+    };
+  const handler = createHandler(dependencies);
+
+  const result = await handler({ action: 'add', name: 'Deep Work' }, extra);
+
+  assert.equal('isError' in result && result.isError, true);
+  assert.equal('structuredContent' in result, false);
+  assert.match(result.content[0].text, /returned no tag ID/);
+});

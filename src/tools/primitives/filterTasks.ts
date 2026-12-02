@@ -69,6 +69,9 @@ export interface FilterTasksOptions {
   estimateMax?: number;
   hasNote?: boolean;
   inInbox?: boolean;
+  // Presence filters, so callers can count these sets inside OmniFocus.
+  hasProject?: boolean;
+  hasDueDate?: boolean;
 
   // 📊 输出控制
   limit?: number;

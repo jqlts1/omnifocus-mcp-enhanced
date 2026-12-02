@@ -22,12 +22,15 @@ export async function handler(
   extra: ToolHandlerExtra,
 ) {
   try {
-    // Get raw database
-    const database = await dumpDatabase();
+    const hideCompleted = args.hideCompleted !== false; // Default to true
+
+    // Get raw database; completed and dropped items are only exported when
+    // the caller asks to see them.
+    const database = await dumpDatabase({ hideCompleted });
 
     // Format as compact report
     const formattedReport = formatCompactReport(database, {
-      hideCompleted: args.hideCompleted !== false, // Default to true
+      hideCompleted,
       hideRecurringDuplicates: args.hideRecurringDuplicates !== false, // Default to true
     });
 
@@ -40,11 +43,12 @@ export async function handler(
       ],
     };
   } catch (err: unknown) {
+    const reason = err instanceof Error ? err.message : String(err);
     return {
       content: [
         {
           type: 'text' as const,
-          text: `Error generating report. Please ensure OmniFocus is running and try again.`,
+          text: `Error generating report: ${reason}. Please ensure OmniFocus is running and that automation permission is granted, then try again.`,
         },
       ],
       isError: true,
@@ -88,6 +92,35 @@ Status: #next #avail #block #due #over #compl #drop\n\n`;
   // Get all tag names to compute minimum unique prefixes
   const allTagNames = Object.values(database.tags).map((tag: any) => tag.name);
   const tagPrefixMap = computeMinimumUniquePrefixes(allTagNames);
+
+  // Completing a repeating task leaves a completed copy next to the still-open
+  // task, and that copy keeps the repetition rule. hideRecurringDuplicates hides
+  // a closed task only with that evidence: it repeats itself, with the same rule
+  // as an open repeating task of the same name in the same place. A one-off task
+  // that merely shares the name and placement stays visible.
+  const isClosedTask = (task: any) =>
+    Boolean(
+      task.completed ||
+        task.taskStatus === 'Completed' ||
+        task.taskStatus === 'Dropped',
+    );
+  // The series key includes the schedule type (fixed vs from completion), so a
+  // same-name task with the same rule text on a different schedule is a
+  // separate series. When two open tasks still share a key, the metadata cannot
+  // tell which one a closed copy came from, so nothing is hidden for that key.
+  const seriesKey = (task: any) =>
+    `${task.projectId || ''}\u0000${task.parentId || ''}\u0000${task.name}\u0000${task.repetitionRule || ''}\u0000${task.repetitionMethod || ''}`;
+  const openSeriesCounts = new Map<string, number>();
+  for (const task of database.tasks as any[]) {
+    if (!task.isRepeating || isClosedTask(task)) continue;
+    const key = seriesKey(task);
+    openSeriesCounts.set(key, (openSeriesCounts.get(key) || 0) + 1);
+  }
+  const isRecurringDuplicate = (task: any) =>
+    hideRecurringDuplicates &&
+    isClosedTask(task) &&
+    Boolean(task.isRepeating) &&
+    openSeriesCounts.get(seriesKey(task)) === 1;
 
   // Function to get folder hierarchy path
   function getFolderPath(folderId: string): string[] {
@@ -212,6 +245,10 @@ Status: #next #avail #block #due #over #compl #drop\n\n`;
       return '';
     }
 
+    if (isRecurringDuplicate(task)) {
+      return '';
+    }
+
     // Flag symbol
     const flagSymbol = task.flagged ? '🚩 ' : '';
 
@@ -318,6 +355,7 @@ Status: #next #avail #block #due #over #compl #drop\n\n`;
     (task: any) =>
       !task.projectId &&
       !task.parentId &&
+      !isRecurringDuplicate(task) &&
       !(
         hideCompleted &&
         (task.completed ||

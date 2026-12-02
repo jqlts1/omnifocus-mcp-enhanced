@@ -57,12 +57,19 @@
       }
 
       const generatedId = `embedded-${index + 1}`;
-      const generatedName = name || `attachment-${index + 1}`;
+      // Trim before the positional fallback, exactly as the attachment listing
+      // does, so a whitespace-only filename is read under the same
+      // "attachment-N" name it was listed under.
+      const trimmedName = name ? String(name).trim() : '';
+      const generatedName = trimmedName || `attachment-${index + 1}`;
 
-      if (
-        (attachmentId && generatedId === attachmentId) ||
-        (attachmentName && generatedName === attachmentName)
-      ) {
+      // An id is the sole selector when given, matching selectTaskAttachment;
+      // a name lookup is trimmed and case-insensitive, also matching it.
+      const matches = attachmentId
+        ? generatedId === attachmentId
+        : generatedName.toLowerCase() === String(attachmentName || '').trim().toLowerCase();
+
+      if (matches) {
         targetWrapper = wrapper;
         resolvedAttachmentId = generatedId;
         resolvedAttachmentName = generatedName;

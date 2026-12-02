@@ -12,6 +12,7 @@ function runPerspectiveScript(changeDuringRead = false, task?: object) {
     'utf8',
   );
   class FakeTask {
+    static Status = { Dropped: 'Dropped', Completed: 'Completed', Available: 'Available' };
     constructor(values: object) {
       Object.assign(this, values);
     }
@@ -91,4 +92,33 @@ test('custom perspective reads serialize full tag paths', () => {
       ancestorIds: ['tag-team'],
     },
   ]);
+});
+
+// Regression: the script read t.completedDate (not an OmniJS property) and never
+// emitted dropped, so completionDate was always null and hideCompleted kept
+// dropped tasks visible.
+test('custom perspective reads serialize completionDate and dropped status', () => {
+  const completedAt = new Date('2026-11-30T09:00:00.000Z');
+  const { result } = runPerspectiveScript(false, {
+    id: { primaryKey: 'task-dropped' },
+    name: 'Old idea',
+    note: '',
+    containingProject: null,
+    project: null,
+    tags: [],
+    dueDate: null,
+    deferDate: null,
+    plannedDate: null,
+    completed: false,
+    taskStatus: 'Dropped',
+    flagged: false,
+    estimatedMinutes: null,
+    repetitionRule: null,
+    added: null,
+    completionDate: completedAt,
+  });
+
+  const task = result.taskMap['task-dropped'];
+  assert.equal(task.completionDate, completedAt.toISOString());
+  assert.equal(task.dropped, true);
 });

@@ -83,6 +83,76 @@ test('formatCompactReport respects hideCompleted for inbox tasks', () => {
   assert.match(visibleOutput, /Archive notes/);
 });
 
+test('formatCompactReport hideRecurringDuplicates toggles completed copies of an open repeating task', () => {
+  const base = {
+    projectId: null,
+    parentId: null,
+    childIds: [],
+    flagged: false,
+    dueDate: null,
+    deferDate: null,
+    plannedDate: null,
+    estimatedMinutes: null,
+    tagNames: [],
+  };
+  const database = {
+    exportDate: '2026-02-12T00:00:00.000Z',
+    tasks: [
+      { ...base, id: 'repeat-open', name: 'Weekly review', completed: false, taskStatus: 'Available', isRepeating: true },
+      { ...base, id: 'repeat-done-1', name: 'Weekly review', completed: true, taskStatus: 'Completed', isRepeating: true },
+      { ...base, id: 'one-off-done', name: 'File taxes', completed: true, taskStatus: 'Completed', isRepeating: false },
+    ],
+    projects: {},
+    folders: {},
+    tags: {},
+  };
+
+  const hidden = formatCompactReport(database, { hideCompleted: false, hideRecurringDuplicates: true });
+  assert.equal((hidden.match(/Weekly review/g) || []).length, 1);
+  assert.doesNotMatch(hidden, /Weekly review #compl/);
+  assert.match(hidden, /File taxes #compl/);
+
+  const shown = formatCompactReport(database, { hideCompleted: false, hideRecurringDuplicates: false });
+  assert.equal((shown.match(/Weekly review/g) || []).length, 2);
+  assert.match(shown, /Weekly review #compl/);
+});
+
+// Regression: a completed one-off task was hidden as a "recurring duplicate"
+// whenever an open repeating task with the same name shared its project and
+// parent. Only a closed copy that repeats with the same rule is a duplicate.
+test('formatCompactReport keeps a completed one-off task that shares a repeating task name', () => {
+  const base = {
+    projectId: null,
+    parentId: null,
+    childIds: [],
+    flagged: false,
+    dueDate: null,
+    deferDate: null,
+    plannedDate: null,
+    estimatedMinutes: null,
+    tagNames: [],
+  };
+  const database = {
+    exportDate: '2026-02-12T00:00:00.000Z',
+    tasks: [
+      { ...base, id: 'open', name: 'Pay rent', completed: false, taskStatus: 'Available', isRepeating: true, repetitionRule: 'FREQ=MONTHLY' },
+      { ...base, id: 'copy', name: 'Pay rent', completed: true, taskStatus: 'Completed', isRepeating: true, repetitionRule: 'FREQ=MONTHLY' },
+      { ...base, id: 'one-off', name: 'Pay rent', completed: true, taskStatus: 'Completed', isRepeating: false, repetitionRule: null },
+      { ...base, id: 'other-rule', name: 'Pay rent', completed: true, taskStatus: 'Dropped', isRepeating: true, repetitionRule: 'FREQ=WEEKLY' },
+    ],
+    projects: {},
+    folders: {},
+    tags: {},
+  };
+
+  const output = formatCompactReport(database, { hideCompleted: false, hideRecurringDuplicates: true });
+  // Only the closed copy from the same monthly series is hidden; the open task,
+  // the one-off, and the copy from a different series remain.
+  assert.equal((output.match(/Pay rent/g) || []).length, 3);
+  assert.equal((output.match(/Pay rent #compl/g) || []).length, 1);
+  assert.equal((output.match(/Pay rent #drop/g) || []).length, 1);
+});
+
 test('formatCompactReport includes planned date marker for tasks', () => {
   assert.equal(typeof formatCompactReport, 'function');
   const plannedDate = '2026-02-20T12:00:00.000Z';
@@ -173,4 +243,51 @@ test('formatCompactReport includes added date markers for tasks and projects', (
 
   assert.match(output, new RegExp(`P: Quarterly planning \\[${projectMarker}\\]`));
   assert.match(output, new RegExp(`Review quarterly goals \\[${taskMarker}\\]`));
+});
+
+// Regression: two same-name tasks with the same rule text but different
+// schedule types (fixed vs from completion) shared a series key, so a closed
+// copy from one series could be hidden as a duplicate of the other.
+test('formatCompactReport tells repeating series apart by schedule type', () => {
+  const base = {
+    projectId: null,
+    parentId: null,
+    childIds: [],
+    flagged: false,
+    dueDate: null,
+    deferDate: null,
+    plannedDate: null,
+    estimatedMinutes: null,
+    tagNames: [],
+    isRepeating: true,
+    repetitionRule: 'FREQ=WEEKLY',
+  };
+  const report = (tasks: any[]) =>
+    formatCompactReport(
+      { exportDate: '2026-02-12T00:00:00.000Z', tasks, projects: {}, folders: {}, tags: {} },
+      { hideCompleted: false, hideRecurringDuplicates: true },
+    );
+
+  // Open series repeats on a fixed schedule; the closed copy repeated from completion.
+  const differentSchedule = report([
+    { ...base, id: 'open', name: 'Water plants', completed: false, taskStatus: 'Available', repetitionMethod: 'Regularly' },
+    { ...base, id: 'closed', name: 'Water plants', completed: true, taskStatus: 'Completed', repetitionMethod: 'FromCompletion' },
+  ]);
+  assert.equal((differentSchedule.match(/Water plants #compl/g) || []).length, 1);
+
+  // Two open series share every field, so a matching closed copy cannot be
+  // attributed to either and stays visible.
+  const indistinguishable = report([
+    { ...base, id: 'open-a', name: 'Water plants', completed: false, taskStatus: 'Available', repetitionMethod: 'Regularly' },
+    { ...base, id: 'open-b', name: 'Water plants', completed: false, taskStatus: 'Available', repetitionMethod: 'Regularly' },
+    { ...base, id: 'closed', name: 'Water plants', completed: true, taskStatus: 'Completed', repetitionMethod: 'Regularly' },
+  ]);
+  assert.equal((indistinguishable.match(/Water plants #compl/g) || []).length, 1);
+
+  // A single matching open series still hides its closed copy.
+  const sameSeries = report([
+    { ...base, id: 'open', name: 'Water plants', completed: false, taskStatus: 'Available', repetitionMethod: 'Regularly' },
+    { ...base, id: 'closed', name: 'Water plants', completed: true, taskStatus: 'Completed', repetitionMethod: 'Regularly' },
+  ]);
+  assert.equal((sameSeries.match(/Water plants #compl/g) || []).length, 0);
 });

@@ -1,8 +1,7 @@
-import { executeAppleScript } from '../../utils/scriptExecution.js';
 import { buildAppleScriptJsonHelpers } from '../../utils/appleScriptJson.js';
 import { appleScriptDateCode } from '../../utils/dateFormatter.js';
 import { escapeAppleScriptString } from '../../utils/appleScriptString.js';
-import { applyTagsExclusive } from './applyTagsExclusive.js';
+import { runExclusivePass, tagWriteDependencies, type TagWriteDependencies } from './applyTagsExclusive.js';
 
 // Status options for tasks and projects
 type TaskStatus = 'incomplete' | 'completed' | 'dropped';
@@ -527,7 +526,7 @@ ${datePreamble}
 /**
  * Edit a task or project in OmniFocus
  */
-export async function editItem(params: EditItemParams): Promise<{
+export async function editItem(params: EditItemParams, overrides: Partial<TagWriteDependencies> = {}): Promise<{
   success: boolean,
   id?: string,
   name?: string,
@@ -545,6 +544,25 @@ export async function editItem(params: EditItemParams): Promise<{
       };
     }
 
+    // The AppleScript clears, adds and removes tags by name using the first
+    // match, so reject an ambiguous name before anything is written.
+    const deps = tagWriteDependencies(overrides);
+    // Check only the lists the script will use: a non-empty replaceTags takes
+    // precedence and the script ignores addTags/removeTags.
+    // Tag operations exist only in the task branch of the script, so a project
+    // edit ignores tag fields and is never blocked by them.
+    const replacing = !!(params.replaceTags && params.replaceTags.length > 0);
+    const ambiguity = params.itemType !== 'task'
+      ? null
+      : await deps.findAmbiguousTagNames(
+        replacing
+          ? params.replaceTags!
+          : [...(params.addTags || []), ...(params.removeTags || [])],
+      );
+    if (ambiguity) {
+      return { success: false, error: ambiguity };
+    }
+
     // Generate AppleScript
     const script = generateAppleScript(params);
 
@@ -556,7 +574,7 @@ export async function editItem(params: EditItemParams): Promise<{
     console.error('AppleScript preview:\n', scriptPreview);
 
     // Execute AppleScript using temp file (avoids shell escaping issues)
-    const stdout = await executeAppleScript(script);
+    const stdout = await deps.runAppleScript(script);
 
     console.error('AppleScript stdout:', stdout);
 
@@ -577,7 +595,13 @@ export async function editItem(params: EditItemParams): Promise<{
       // Enforce mutually exclusive tag groups when tags were added or replaced.
       if (itemId && exclusiveTags && params.itemType === 'task') {
         if (params.replaceTags && params.replaceTags.length > 0) {
-          const exclusivityResult = await applyTagsExclusive(itemId, params.replaceTags, 'replace');
+          const exclusivityResult = await runExclusivePass(deps.applyTagsExclusive, itemId, params.replaceTags, 'replace');
+          if (exclusivityResult.success === false) {
+            return {
+              success: false,
+              error: `Edited ${itemId}, but applying its tags failed: ${exclusivityResult.error || 'unknown error'}`,
+            };
+          }
           return {
             success: true,
             id: result.id,
@@ -589,7 +613,13 @@ export async function editItem(params: EditItemParams): Promise<{
         }
 
         if (params.addTags && params.addTags.length > 0) {
-          const exclusivityResult = await applyTagsExclusive(itemId, params.addTags, 'add');
+          const exclusivityResult = await runExclusivePass(deps.applyTagsExclusive, itemId, params.addTags, 'add');
+          if (exclusivityResult.success === false) {
+            return {
+              success: false,
+              error: `Edited ${itemId}, but applying its tags failed: ${exclusivityResult.error || 'unknown error'}`,
+            };
+          }
           return {
             success: true,
             id: result.id,

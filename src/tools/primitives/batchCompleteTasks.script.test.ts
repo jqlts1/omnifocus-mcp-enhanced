@@ -8,6 +8,7 @@ interface FakeTask {
   name: string;
   completed: boolean;
   completionDate: Date | null;
+  dueDate?: Date | null;
   repetitionRule: { ruleString: string; firstDateAfterDate: (d: Date) => Date | null } | null;
   markComplete: (date?: Date) => void;
   markIncomplete: () => void;
@@ -19,6 +20,12 @@ interface RunOptions {
   corruptCompletion?: string; // taskId whose completion state won't match
   corruptDate?: string; // taskId whose completion date won't match
   failRestore?: boolean;
+  /**
+   * Model OmniJS clone semantics for repeating tasks: markComplete completes
+   * and returns a new clone, while the original keeps its id and advances its
+   * due date to the next occurrence.
+   */
+  cloneOnComplete?: boolean;
 }
 
 function runScript(
@@ -70,6 +77,21 @@ function runScript(
     task.markComplete = function (date?: Date) {
       if (options.failOn === task.id.primaryKey) {
         throw new Error('simulated markComplete failure');
+      }
+      if (options.cloneOnComplete && this.repetitionRule) {
+        const clone: FakeTask = {
+          id: { primaryKey: `${this.id.primaryKey}-done` },
+          name: this.name,
+          completed: true,
+          completionDate: date || new Date(),
+          dueDate: this.dueDate ?? null,
+          repetitionRule: null,
+          markComplete() {},
+          markIncomplete() {},
+        };
+        tasks.push(clone);
+        this.dueDate = new Date('2026-08-08T10:00:00.000Z');
+        return clone;
       }
       this.completed = true;
       this.completionDate = date || new Date();
@@ -198,10 +220,12 @@ test('batch complete script restores on mid-batch failure', () => {
 test('batch complete script restores on verification mismatch', () => {
   const run = runScript(
     [
-      { taskId: 'task-1', action: 'complete' },
+      { taskId: 'task-1', action: 'complete', completionDate: '2026-07-28T10:00:00.000Z' },
       { taskId: 'task-2', action: 'incomplete' },
     ],
-    { corruptCompletion: 'task-2' },
+    // A wrong completion date fails verification but leaves restore working;
+    // corruptCompletion would also break the restore itself.
+    { corruptDate: 'task-1' },
   );
 
   assert.equal(run.result.code, 'COMPLETION_VERIFICATION_FAILED_RESTORED');
@@ -210,13 +234,92 @@ test('batch complete script restores on verification mismatch', () => {
 });
 
 test('batch complete script deletes generated task on restore', () => {
-  const run = runScript([{ taskId: 'task-repeat', action: 'complete' }], {
-    corruptCompletion: 'task-repeat',
-  });
+  const run = runScript(
+    [
+      { taskId: 'task-repeat', action: 'complete' },
+      { taskId: 'task-2', action: 'incomplete' },
+    ],
+    { failOn: 'task-2' },
+  );
 
-  assert.equal(run.result.code, 'COMPLETION_VERIFICATION_FAILED_RESTORED');
+  assert.equal(run.result.code, 'COMPLETION_FAILED_RESTORED');
+  assert.equal(run.result.restored, true);
   assert.equal(run.tasks.length, 3); // new instance was deleted
   assert.ok(!run.tasks.find((t) => t.id.primaryKey === 'task-repeat-new'));
+  assert.equal(run.tasks.find((t) => t.id.primaryKey === 'task-repeat')?.completed, false);
+});
+
+// Regression: with clone semantics the original was recorded as the generated
+// occurrence, so rollback deleted the task that owned the requested id.
+test('batch complete script keeps the requested repeating task when rolling back a clone', () => {
+  const due = new Date('2026-08-01T10:00:00.000Z');
+  const run = runScript(
+    [
+      { taskId: 'task-repeat', action: 'complete' },
+      { taskId: 'task-2', action: 'incomplete' },
+    ],
+    {
+      failOn: 'task-2',
+      cloneOnComplete: true,
+      existing: [
+        {
+          id: { primaryKey: 'task-repeat' },
+          name: 'Weekly admin',
+          completed: false,
+          completionDate: null,
+          dueDate: due,
+          repetitionRule: {
+            ruleString: 'FREQ=WEEKLY;BYDAY=FR',
+            firstDateAfterDate: () => new Date('2026-08-08T10:00:00.000Z'),
+          },
+          markComplete() {},
+          markIncomplete() {},
+        },
+        {
+          id: { primaryKey: 'task-2' },
+          name: 'Task two',
+          completed: true,
+          completionDate: new Date('2026-07-27T10:00:00.000Z'),
+          repetitionRule: null,
+          markComplete() {},
+          markIncomplete() {},
+        },
+      ],
+    },
+  );
+
+  assert.equal(run.result.code, 'COMPLETION_FAILED_RESTORED', run.result.error);
+  assert.equal(run.result.restored, true);
+  const original = run.tasks.find((t) => t.id.primaryKey === 'task-repeat');
+  assert.ok(original, 'the requested task must survive rollback');
+  assert.equal(original.completed, false);
+  assert.equal(original.dueDate?.toISOString(), due.toISOString());
+  assert.ok(!run.tasks.find((t) => t.id.primaryKey === 'task-repeat-done'), 'clone deleted');
+});
+
+test('batch complete script reports the requested task as the next occurrence with clone semantics', () => {
+  const run = runScript([{ taskId: 'task-repeat', action: 'complete' }], { cloneOnComplete: true });
+
+  assert.equal(run.result.success, true, run.result.error);
+  assert.equal(run.result.items[0].taskId, 'task-repeat');
+  assert.equal(run.result.items[0].generatedTaskId, null);
+  // The date OmniFocus advanced the requested task to, not a rule computation.
+  assert.equal(run.result.items[0].nextOccurrence, '2026-08-08T10:00:00.000Z');
+  assert.ok(run.tasks.find((t) => t.id.primaryKey === 'task-repeat'));
+});
+
+test('batch complete script reports an unconfirmed restore instead of claiming success', () => {
+  const run = runScript(
+    [
+      { taskId: 'task-1', action: 'complete' },
+      { taskId: 'task-2', action: 'incomplete' },
+    ],
+    { corruptCompletion: 'task-1', failOn: 'task-2' },
+  );
+
+  assert.equal(run.result.code, 'COMPLETION_RESTORE_UNCONFIRMED');
+  assert.equal(run.result.restored, false);
+  assert.match(run.result.error, /task-1: completion state not restored/);
 });
 
 test('batch complete script rejects missing task ID before writing', () => {
@@ -224,4 +327,21 @@ test('batch complete script rejects missing task ID before writing', () => {
 
   assert.equal(run.result.code, 'INVALID_COMPLETION');
   assert.match(run.result.error, /not found/);
+});
+
+// Regression: reopening a completed task and rolling back accepted any
+// completed state, even when the restored completion date differed.
+test('batch complete script reports an unconfirmed restore when the completion date changes', () => {
+  const run = runScript(
+    [
+      { taskId: 'task-2', action: 'incomplete' },
+      { taskId: 'task-1', action: 'complete' },
+    ],
+    // task-1 fails, so task-2 is re-completed; corruptDate stores a different date.
+    { failOn: 'task-1', corruptDate: 'task-2' },
+  );
+
+  assert.equal(run.result.code, 'COMPLETION_RESTORE_UNCONFIRMED');
+  assert.equal(run.result.restored, false);
+  assert.match(run.result.error, /task-2: completion date not restored/);
 });

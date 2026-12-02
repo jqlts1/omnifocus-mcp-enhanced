@@ -137,6 +137,22 @@
     return shifted;
   }
 
+  // A bare YYYY-MM-DD is a calendar date in the user's zone. new Date() reads
+  // it as UTC midnight, which lands on the previous day west of Greenwich.
+  // Timestamps keep their exact instant.
+  function parseDateInput(value) {
+    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value).trim());
+    if (!match) return new Date(value);
+    const year = Number(match[1]);
+    const month = Number(match[2]) - 1;
+    const day = Number(match[3]);
+    const date = new Date(year, month, day);
+    if (date.getFullYear() !== year || date.getMonth() !== month || date.getDate() !== day) {
+      return new Date(NaN);
+    }
+    return date;
+  }
+
   function readDate(object, field) {
     try {
       const value = object[field];
@@ -302,7 +318,7 @@
           if (item[field] === null) {
             resolved = null;
           } else {
-            resolved = new Date(item[field]);
+            resolved = parseDateInput(item[field]);
             if (Number.isNaN(resolved.getTime())) {
               return fail(
                 "INVALID_EDIT",
@@ -370,7 +386,13 @@
         const resolveNames = (names, label) => {
           const resolved = [];
           for (const name of names || []) {
-            const tag = tagFindByName(name);
+            const lookup = tagResolveUniqueByName(name);
+            // A name shared by several tags fails the request rather than
+            // writing whichever duplicate happens to come first.
+            if (lookup.error) {
+              return { error: `${position} ${label}: ${lookup.error}` };
+            }
+            const tag = lookup.tag;
             // Step 4: an unresolvable tag fails the request. Auto-creating tags
             // as a side effect of a bulk edit is not recoverable by inspection.
             if (!tag) {
@@ -397,7 +419,10 @@
           tagOp.remove = outcome.resolved;
         }
 
-        const before = tagNamesOf(object);
+        // Snapshot, prediction, and verification all use stable tag ids: leaf
+        // names repeat across groups, so a name comparison can mistake an
+        // unrelated tag for a member of an exclusive group.
+        const before = tagIdsOf(object);
         snapshot.tags = before;
         targets.tags = tagOp;
 
@@ -411,19 +436,19 @@
             tagOp.replace.map((entry) => entry.tag),
           );
         } else {
-          const removeNames = tagOp.remove.map((entry) => entry.name);
+          const removeIds = tagOp.remove.map((entry) => tagKey(entry.tag));
           after = tagSimulateAdds(
-            before.filter((name) => removeNames.indexOf(name) < 0),
+            before.filter((id) => removeIds.indexOf(id) < 0),
             tagOp.add.map((entry) => entry.tag),
           );
         }
-        // Keep the expected names as an array. Re-parsing the display string
+        // Keep the expected ids as an array. Re-parsing the display string
         // would misread any tag name containing ", ".
         targets.tagsExpected = after;
         changes.push({
           field: "tags",
-          before: before.join(", ") || null,
-          after: after.join(", ") || null,
+          before: tagNamesForIds(before).join(", ") || null,
+          after: tagNamesForIds(after).join(", ") || null,
         });
       }
 
@@ -519,7 +544,7 @@
       }
       if (has(snapshot, "tags")) {
         try {
-          tagRestoreByNames(step.object, snapshot.tags);
+          tagRestoreByIds(step.object, snapshot.tags);
         } catch (_error) {
           // Continue.
         }
@@ -615,7 +640,7 @@
         }
       }
       if (has(step.targets, "tags")) {
-        const actual = tagNamesOf(step.object).slice().sort().join("\u0000");
+        const actual = tagIdsOf(step.object).slice().sort().join("\u0000");
         const expected = step.targets.tagsExpected.slice().sort().join("\u0000");
         if (actual !== expected) {
           mismatches.push(`${step.id}: tags`);

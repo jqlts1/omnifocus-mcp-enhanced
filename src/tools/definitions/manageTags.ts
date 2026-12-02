@@ -236,6 +236,20 @@ export function createHandler(dependencies: TagDependencies) {
               isError: true,
             };
           }
+          if (!result.tagId) {
+            // OmniFocus reported success without an ID. The tag may exist, but
+            // it cannot be verified or referenced, so this is not a usable
+            // success.
+            return {
+              content: [
+                {
+                  type: 'text' as const,
+                  text: `Created tag "${args.name}" but OmniFocus returned no tag ID, so it cannot be verified or referenced. Check OmniFocus for a tag with this name before retrying.`,
+                },
+              ],
+              isError: true,
+            };
+          }
           const locationText = args.parentTagName
             ? `under tag "${args.parentTagName}"`
             : 'at the root level';

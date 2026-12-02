@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createHandler, schema } from './manageFolders.js';
+import { createHandler, outputSchema, schema } from './manageFolders.js';
 
 const extra = undefined as never;
 
@@ -120,4 +120,56 @@ test('manage_folders rejects invalid arguments before mutation', async () => {
   assert.equal('isError' in result && result.isError, true);
   assert.match(result.content[0].text, /id or name is required/);
   assert.deepEqual(calls, []);
+});
+
+// Regression: get listed subfolders and projects (with ids) only in the text,
+// so a structured client had to parse prose to find a folder's projects.
+test('manage_folders get returns subfolders and projects in structuredContent', async () => {
+  const { dependencies } = stubDependencies();
+  const handler = createHandler({
+    ...dependencies,
+    getFolder: async () => ({
+      id: 'folder-1',
+      name: 'Work',
+      status: 'active',
+      parentFolderID: null,
+      subfolders: [{ id: 'folder-3', name: 'Clients', status: 'active' }],
+      projects: [
+        { id: 'project-1', name: 'Launch', status: 'active', remainingTaskCount: 4 },
+      ],
+    }),
+  });
+
+  const result = await handler({ action: 'get', id: 'folder-1' }, extra);
+
+  assert.ok('structuredContent' in result && result.structuredContent);
+  const structured = result.structuredContent as unknown as {
+    folder: { subfolders: unknown[]; projects: unknown[] };
+  };
+  assert.deepEqual(structured.folder.subfolders, [
+    { id: 'folder-3', name: 'Clients', status: 'active' },
+  ]);
+  assert.deepEqual(structured.folder.projects, [
+    { id: 'project-1', name: 'Launch', status: 'active', remainingTaskCount: 4 },
+  ]);
+  assert.equal(outputSchema.safeParse(result.structuredContent).success, true);
+});
+
+// Regression: an add that reported success without a folderId returned
+// "id: undefined" as a success, leaving the caller nothing to reference.
+test('manage_folders add without a folderId is an error, not a success', async () => {
+  const { dependencies } = stubDependencies();
+  dependencies.addFolder = async () =>
+    ({ success: true, name: 'Archive' }) as unknown as {
+      success: boolean;
+      folderId: string;
+      name: string;
+    };
+  const handler = createHandler(dependencies);
+
+  const result = await handler({ action: 'add', name: 'Archive' }, extra);
+
+  assert.equal('isError' in result && result.isError, true);
+  assert.equal('structuredContent' in result, false);
+  assert.match(result.content[0].text, /returned no folder ID/);
 });

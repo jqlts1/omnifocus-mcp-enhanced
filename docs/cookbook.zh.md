@@ -119,7 +119,7 @@ filter_tasks {
 }
 ```
 
-修改筛选或排序会使游标失效；翻页时可以修改 `limit`、`outputMode` 和任务树展示参数。每页都会读取 OmniFocus 当前状态，因此这是实时最佳努力分页，而不是固定快照。
+修改筛选或排序会使游标失效，修改子任务展开参数也会：`showSubtasks`（以及展开时的 `maxSubtaskDepth`）决定哪些匹配项参与分页，因此与游标绑定。翻页时只能修改 `limit` 和 `outputMode`。每页都会读取 OmniFocus 当前状态，因此这是实时最佳努力分页，而不是固定快照。
 
 ### 4. 🌟 **新功能：原生自定义透视访问**
 
@@ -501,7 +501,7 @@ get_tasks {
 
 ## 📤 结构化输出
 
-26 个工具中有 11 个在文本之外同时返回 MCP `structuredContent`，客户端可以直接把稳定 ID 和逐项结果当数据读，不必解析渲染出来的散文。文本本身没有变化——两者都返回，忽略结构化输出的客户端看到的和以前完全一样。
+26 个工具中有 16 个在文本之外同时返回 MCP `structuredContent`，客户端可以直接把稳定 ID 和逐项结果当数据读，不必解析渲染出来的散文。文本本身没有变化——两者都返回，忽略结构化输出的客户端看到的和以前完全一样。
 
 | 工具 | 结构化字段 |
 | --- | --- |
@@ -515,7 +515,12 @@ get_tasks {
 | `batch_complete_tasks` | `items[]`（含状态、完成时间、重复任务新生成的实例） |
 | `batch_move_tasks` | `movedCount`、`unchangedCount`、`results[]` |
 | `batch_remove_items` | `removedCount`、`results[]`（含级联删除计数） |
-| `batch_add_items` | `addedCount`、`failedCount`、`results[]`（每项带 `id` 或 `error`） |
+| `batch_add_items` | `addedCount`、`createdCount`、`failedCount`、`results[]`（每项带 `created` 标记；条目已存在时带 `id`，包括后续步骤失败的情况；以及 `error`） |
+| `add_omnifocus_task` | `taskId`，另有 `removedSiblings`、`missingTags` 和已应用的 `repetition` |
+| `add_project` | `projectId`，另有 `removedSiblings` 和 `missingTags` |
+| `create_project_from_outline` | `projectId`、`taskCount`、`items[]`、`affectedPaths` |
+| `duplicate_task` | `newTaskId`、`name`、`childrenCount` |
+| `mark_projects_reviewed` | `reviewedAt`、`count`，以及被更新的已有项目 `projects[]` |
 
 一个 `filter_tasks` 的返回（节选）：
 
@@ -539,4 +544,4 @@ get_tasks {
 - **失败不带结构化内容。** 调用失败时返回 `isError: true` 和纯文本。MCP SDK 对错误结果豁免输出校验，所以没有任何 schema 描述错误形状——先读 `isError`。
 - **混合操作的工具以 `action` 为键。** `manage_folders` 和 `manage_tags` 路由五个 action，返回的东西确实不同，所以只有 `action` 一定存在，其余都是可选的。先读 `action`，再读该 action 产出的字段。
 
-其余 15 个工具仍然只返回文本。`dump_database` 是导出格式而不是供你挑选的结果，`read_task_attachment` 返回的是图片内容，剩下的是单条写入，其文本本身已经写明了受影响的 ID。
+其余 10 个工具仍然只返回文本。`dump_database` 是导出格式而不是供你挑选的结果，`read_task_attachment` 返回的是图片内容，`get_task_by_id` 是单任务读取，`manage_perspectives` 和 `manage_task_notifications`（包括其 `add` 操作）以文本报告结果。其余是单条写入，以文本确认结果：`append_to_note` 包含条目 ID，`edit_item`、`move_task` 和 `remove_item` 写明条目名称，`set_repetition_rule` 报告设置或清除的规则。
