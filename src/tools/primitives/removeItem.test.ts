@@ -23,3 +23,14 @@ test('removeItem errors when neither id nor name provided', () => {
   const script = generateAppleScript({ itemType: 'task' });
   assert.match(script, /Either id or name must be provided/);
 });
+
+// Regression: an explicitly empty id fell through to the name-only branch and
+// deleted the unique item with that name even though the id never resolved.
+test('removeItem refuses a blank id instead of removing by name', () => {
+  for (const id of ['', '   ']) {
+    const script = generateAppleScript({ itemType: 'task', id, name: 'Weekly review' });
+    assert.match(script, /id must not be blank; omit it to remove by name/);
+    assert.doesNotMatch(script, /where name = "Weekly review"/);
+    assert.doesNotMatch(script, /delete foundItem/);
+  }
+});

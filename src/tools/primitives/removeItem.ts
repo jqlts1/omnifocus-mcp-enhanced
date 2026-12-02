@@ -19,6 +19,12 @@ export function generateAppleScript(params: RemoveItemParams): string {
   const itemType = params.itemType;
   const jsonHelpers = buildAppleScriptJsonHelpers();
 
+  // An id field that is present but blank never resolved; refuse it rather than
+  // falling through to a name lookup that could delete a different item.
+  if (params.id !== undefined && params.id !== null && params.id.trim() === '') {
+    return `return "{\\\"success\\\":false,\\\"error\\\":\\\"id must not be blank; omit it to remove by name\\\"}"`;
+  }
+
   // Verify we have at least one identifier
   if (!id && !name) {
     return `return "{\\\"success\\\":false,\\\"error\\\":\\\"Either id or name must be provided\\\"}"`;
