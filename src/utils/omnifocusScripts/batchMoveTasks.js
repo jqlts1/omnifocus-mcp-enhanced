@@ -138,24 +138,6 @@
     plan.originalIndex = siblings ? siblings.findIndex((item) => idOf(item) === idOf(plan.task)) : -1;
   }
 
-  function restorePosition(plan, rolledBackIds) {
-    if (plan.originalSiblings && plan.originalIndex >= 0) {
-      // Anchor on the next original sibling that is not itself being put back;
-      // those stayed in place, so restoring in ascending original order before
-      // that anchor reproduces the original sequence.
-      for (let index = plan.originalIndex + 1; index < plan.originalSiblings.length; index += 1) {
-        const sibling = plan.originalSiblings[index];
-        if (rolledBackIds.has(idOf(sibling))) continue;
-        if (sibling.before) {
-          moveTasks([plan.task], sibling.before);
-          return;
-        }
-        break;
-      }
-    }
-    moveTo(plan.task, plan.original);
-  }
-
   function orderRestored(plan) {
     if (!plan.originalSiblings || plan.originalIndex < 0) return true;
     const current = childrenOf(plan.original);
@@ -167,20 +149,44 @@
 
   function rollback(plans) {
     const failures = [];
-    const rolledBackIds = new Set(plans.map((plan) => idOf(plan.task)));
-    const ordered = plans
-      .map((plan, position) => ({ plan, position }))
-      .sort((a, b) => (a.plan.originalIndex - b.plan.originalIndex) || (a.position - b.position))
-      .map((entry) => entry.plan);
-    for (const plan of ordered) {
+    const failed = new Set();
+    const note = (plan, error) => {
+      if (failed.has(plan)) return;
+      failed.add(plan);
+      failures.push(`${plan.task.name}: ${String(error)}`);
+    };
+
+    // Phase 1: put every task back in its original container, in reverse
+    // execution order. A later move may have nested a task's original parent
+    // inside that task; undoing the later move first takes the parent out
+    // again, so the earlier task can return to it.
+    for (let index = plans.length - 1; index >= 0; index -= 1) {
       try {
-        restorePosition(plan, rolledBackIds);
+        moveTo(plans[index].task, plans[index].original);
       } catch (error) {
-        failures.push(`${plan.task.name}: ${String(error)}`);
+        note(plans[index], error);
       }
     }
+
+    // Phase 2: restore sibling order once every task is home. Working from the
+    // highest original index down, each task goes before its next original
+    // sibling, which either never moved or has already been placed.
+    const failedIds = new Set([...failed].map((plan) => idOf(plan.task)));
+    const ordered = plans
+      .filter((plan) => !failed.has(plan) && plan.originalSiblings && plan.originalIndex >= 0)
+      .sort((a, b) => b.originalIndex - a.originalIndex);
+    for (const plan of ordered) {
+      const next = plan.originalSiblings[plan.originalIndex + 1];
+      if (!next || !next.before || failedIds.has(idOf(next))) continue;
+      try {
+        moveTasks([plan.task], next.before);
+      } catch (error) {
+        note(plan, error);
+      }
+    }
+
     for (const plan of plans) {
-      if (failures.some((entry) => entry.indexOf(`${plan.task.name}:`) === 0)) continue;
+      if (failed.has(plan)) continue;
       if (!locationMatches(plan.task, plan.original) || !orderRestored(plan)) {
         failures.push(`${plan.task.name}: original position not restored`);
       }

@@ -71,6 +71,16 @@ function runBatch(moves: any[], tasks: FakeTask[], projects: FakeProject[], fail
       failureTriggered = true;
       throw new Error('simulated move failure');
     }
+    // OmniFocus refuses to move a task into itself or one of its descendants.
+    const newParent: FakeTask | null = destination.kind === 'parent'
+      ? destination.object
+      : destination.kind === 'before'
+        ? destination.object.parent
+        : null;
+    for (let cursor = newParent; cursor; cursor = cursor.parent) {
+      if (cursor === item) throw new Error('cannot move a task into its own descendant');
+    }
+
     const from = containerOf(item);
     const at = from.indexOf(item);
     if (at >= 0) from.splice(at, 1);
@@ -270,4 +280,38 @@ test('batch move treats a task under the project root task as already at the top
   assert.equal(result.success, true);
   assert.equal(result.movedCount, 0);
   assert.equal(result.results[0].verified, true);
+});
+
+// Regression: rollback ran in ascending original sibling order, so it tried to
+// put X back under A while A was still a descendant of X (A had been moved
+// under S, inside D, inside R, inside X). That restore failed and X stayed
+// under Q. Containers are now undone in reverse execution order.
+test('batch move rollback undoes nested moves in reverse order', () => {
+  const p = project('project-p');
+  const z = task('Z', p);
+  const a = task('A', p);
+  const b = task('B', p);
+  const x = task('X', a);
+  const r = task('R', x);
+  const q = task('Q', b);
+  const d = task('D', b);
+  const s = task('S', d);
+
+  const result = runBatch([
+    { taskId: 'X', parentTaskId: 'Q' },
+    { taskId: 'D', parentTaskId: 'R' },
+    { taskId: 'A', parentTaskId: 'S' },
+    // Passes preflight against the original tree, but by now R is inside B.
+    { taskId: 'B', parentTaskId: 'R' },
+  ], [z, a, b, x, r, q, d, s], [p]);
+
+  assert.equal(result.success, false);
+  assert.match(result.error, /All completed moves were rolled back/, result.error);
+  assert.deepEqual(idsIn(p.children), ['Z', 'A', 'B']);
+  assert.deepEqual(idsIn(a.children), ['X']);
+  assert.deepEqual(idsIn(x.children), ['R']);
+  assert.deepEqual(idsIn(b.children), ['Q', 'D']);
+  assert.deepEqual(idsIn(d.children), ['S']);
+  assert.equal(x.parent, a);
+  assert.equal(a.parent, null);
 });
