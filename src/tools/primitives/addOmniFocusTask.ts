@@ -183,6 +183,12 @@ async function validateParentTaskParams(
 export interface AddOmniFocusTaskResult {
   success: boolean;
   taskId?: string;
+  /**
+   * True when the task exists in OmniFocus even though success is false (a
+   * step after creation failed). taskId is then set, so callers must not retry
+   * the creation.
+   */
+  created?: boolean;
   error?: string;
   code?: RepetitionErrorCode;
   removedSiblings?: string[];
@@ -230,6 +236,8 @@ async function applyCreationRepetition(
       success: false,
       code: result.code,
       error: `${result.error || 'Failed to set repetition rule'} ${cleanup}`,
+      // A task that could not be removed still exists; report it as created.
+      ...(removal.success ? {} : { taskId, created: true }),
     },
   };
 }
@@ -291,6 +299,8 @@ export async function addOmniFocusTask(
       if (exclusivity && exclusivity.success === false) {
         return {
           success: false,
+          taskId,
+          created: true,
           error: `Created task ${taskId}, but applying its tags failed: ${exclusivity.error || 'unknown error'}`,
         };
       }

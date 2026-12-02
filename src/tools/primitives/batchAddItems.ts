@@ -20,18 +20,29 @@ export type BatchAddItemsParams = {
 };
 
 // Define the result type for individual operations
-type ItemResult = {
+export type ItemResult = {
   success: boolean;
+  /**
+   * True when the object exists in OmniFocus: always for a success, and also
+   * when a step after creation failed. id is set whenever created is true.
+   */
+  created: boolean;
   id?: string;
   error?: string;
 };
 
 // Define the result type for the batch operation
-type BatchResult = {
+export type BatchResult = {
+  /** True when at least one item was created, even if a later step failed. */
   success: boolean;
   results: ItemResult[];
   error?: string;
 };
+
+export interface BatchAddDependencies {
+  addOmniFocusTask: typeof addOmniFocusTask;
+  addProject: typeof addProject;
+}
 
 function validateBatchItem(item: BatchAddItemsParams, index: number): string | undefined {
   if (item.type !== 'task') {
@@ -52,7 +63,10 @@ function validateBatchItem(item: BatchAddItemsParams, index: number): string | u
 /**
  * Add multiple items (tasks or projects) to OmniFocus
  */
-export async function batchAddItems(items: BatchAddItemsParams[]): Promise<BatchResult> {
+export async function batchAddItems(
+  items: BatchAddItemsParams[],
+  dependencies: BatchAddDependencies = { addOmniFocusTask, addProject },
+): Promise<BatchResult> {
   try {
     // Results array to track individual operation outcomes
     const results: ItemResult[] = [];
@@ -64,6 +78,7 @@ export async function batchAddItems(items: BatchAddItemsParams[]): Promise<Batch
         if (validationError) {
           results.push({
             success: false,
+            created: false,
             error: validationError
           });
           continue;
@@ -86,10 +101,12 @@ export async function batchAddItems(items: BatchAddItemsParams[]): Promise<Batch
           };
           
           // Add task
-          const taskResult = await addOmniFocusTask(taskParams);
+          const taskResult = await dependencies.addOmniFocusTask(taskParams);
+          const taskCreated = taskResult.success || (taskResult.created === true && !!taskResult.taskId);
           results.push({
             success: taskResult.success,
-            id: taskResult.taskId,
+            created: taskCreated,
+            id: taskCreated ? taskResult.taskId : undefined,
             error: taskResult.error
           });
         } else if (item.type === 'project') {
@@ -108,16 +125,19 @@ export async function batchAddItems(items: BatchAddItemsParams[]): Promise<Batch
           };
           
           // Add project
-          const projectResult = await addProject(projectParams);
+          const projectResult = await dependencies.addProject(projectParams);
+          const projectCreated = projectResult.success || (projectResult.created === true && !!projectResult.projectId);
           results.push({
             success: projectResult.success,
-            id: projectResult.projectId,
+            created: projectCreated,
+            id: projectCreated ? projectResult.projectId : undefined,
             error: projectResult.error
           });
         } else {
           // Invalid type
           results.push({
             success: false,
+            created: false,
             error: `Invalid item type: ${(item as any).type}`
           });
         }
@@ -125,13 +145,16 @@ export async function batchAddItems(items: BatchAddItemsParams[]): Promise<Batch
         // Handle individual item errors
         results.push({
           success: false,
+          created: false,
           error: itemError.message || "Unknown error processing item"
         });
       }
     }
     
-    // Determine overall success (true if at least one item was added successfully)
-    const overallSuccess = results.some(result => result.success);
+    // The batch succeeded if anything now exists in OmniFocus. An item created
+    // before a later step failed counts: reporting "nothing added" for it would
+    // invite a retry that duplicates it.
+    const overallSuccess = results.some(result => result.created);
     
     return {
       success: overallSuccess,

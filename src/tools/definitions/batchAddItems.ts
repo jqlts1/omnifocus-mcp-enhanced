@@ -2,6 +2,7 @@ import { z } from 'zod';
 import {
   batchAddItems,
   BatchAddItemsParams,
+  type BatchResult,
 } from '../primitives/batchAddItems.js';
 import type { ToolHandlerExtra } from './toolHandler.js';
 
@@ -86,104 +87,115 @@ export const schema = z.object({
  * from output validation.
  *
  * Unlike the other batch tools this one reports partial success, so each entry
- * carries its own `success` flag and either an `id` or an `error`.
+ * carries its own `success` flag and either an `id` or an `error`. An item can
+ * also be created and then fail a later step (for example the exclusive tag
+ * pass): it then has `success: false`, `created: true`, its `id`, and the error.
+ * Never retry an entry with `created: true`; the object already exists.
  */
 export const outputSchema = z.object({
-  addedCount: z.number().int(),
-  failedCount: z.number().int(),
+  addedCount: z.number().int().describe('Items created with every step succeeding'),
+  createdCount: z
+    .number()
+    .int()
+    .describe('Items that now exist in OmniFocus, including those where a later step failed'),
+  failedCount: z.number().int().describe('Items with success false, created or not'),
   results: z
     .array(
       z.object({
         type: z.enum(['task', 'project']),
         name: z.string(),
         success: z.boolean(),
+        created: z
+          .boolean()
+          .describe('True when the object exists in OmniFocus, even if a later step failed'),
         id: z
           .string()
           .nullable()
-          .describe('Stable ID of the created object, null when it failed'),
+          .describe('Stable ID of the created object; set whenever created is true, else null'),
         error: z.string().nullable(),
       }),
     )
     .describe('One entry per requested item, in request order'),
 });
 
+type BatchAddArgs = z.infer<typeof schema>;
+
+/** Build the tool response from a batch result. Exposed for testing. */
+export function buildBatchAddResponse(args: BatchAddArgs, result: BatchResult) {
+  if (!result.success) {
+    // Nothing was created. Report each item's reason; the overall error is only
+    // set when the batch failed before producing per-item results.
+    const itemFailures = result.results
+      .map((item, index) => {
+        const requested = args.items[index];
+        const label = requested
+          ? `${requested.type}: "${requested.name}"`
+          : `item ${index + 1}`;
+        return `- ${label} - Error: ${item.error || 'Unknown error'}`;
+      })
+      .join('\n');
+    const text = itemFailures
+      ? `Failed to add any of the ${result.results.length} items:\n${itemFailures}`
+      : `Failed to process batch operation: ${result.error || 'Unknown error'}`;
+    return {
+      content: [{ type: 'text' as const, text }],
+      isError: true,
+    };
+  }
+
+  const addedCount = result.results.filter((r) => r.success).length;
+  const createdCount = result.results.filter((r) => r.created).length;
+  const failedCount = result.results.filter((r) => !r.success).length;
+  const createdWithErrors = createdCount - addedCount;
+  const notCreated = failedCount - createdWithErrors;
+
+  let message = `✅ Successfully added ${addedCount} items.`;
+  if (createdWithErrors > 0) {
+    message += ` ⚠️ ${createdWithErrors} items were created but a later step failed; they exist in OmniFocus, so do not retry them.`;
+  }
+  if (notCreated > 0) {
+    message += ` ⚠️ Failed to add ${notCreated} items.`;
+  }
+
+  const details = result.results
+    .map((item, index) => {
+      const itemType = args.items[index].type;
+      const itemName = args.items[index].name;
+      if (item.success) {
+        return `- ✅ ${itemType}: "${itemName}" (id: ${item.id})`;
+      }
+      if (item.created) {
+        return `- ⚠️ ${itemType}: "${itemName}" created (id: ${item.id}), but: ${item.error}`;
+      }
+      return `- ❌ ${itemType}: "${itemName}" - Error: ${item.error}`;
+    })
+    .join('\n');
+
+  return {
+    content: [{ type: 'text' as const, text: `${message}\n\n${details}` }],
+    structuredContent: {
+      addedCount,
+      createdCount,
+      failedCount,
+      results: result.results.map((item, index) => ({
+        type: args.items[index].type,
+        name: args.items[index].name,
+        success: item.success === true,
+        created: item.created === true,
+        id: item.created ? item.id ?? null : null,
+        error: item.error ?? null,
+      })),
+    },
+  };
+}
+
 export async function handler(
-  args: z.infer<typeof schema>,
+  args: BatchAddArgs,
   extra: ToolHandlerExtra,
 ) {
   try {
-    // Call the batchAddItems function
     const result = await batchAddItems(args.items as BatchAddItemsParams[]);
-
-    if (result.success) {
-      const successCount = result.results.filter((r) => r.success).length;
-      const failureCount = result.results.filter((r) => !r.success).length;
-
-      let message = `✅ Successfully added ${successCount} items.`;
-
-      if (failureCount > 0) {
-        message += ` ⚠️ Failed to add ${failureCount} items.`;
-      }
-
-      // Include details about added items
-      const details = result.results
-        .map((item, index) => {
-          if (item.success) {
-            const itemType = args.items[index].type;
-            const itemName = args.items[index].name;
-            return `- ✅ ${itemType}: "${itemName}" (id: ${item.id})`;
-          } else {
-            const itemType = args.items[index].type;
-            const itemName = args.items[index].name;
-            return `- ❌ ${itemType}: "${itemName}" - Error: ${item.error}`;
-          }
-        })
-        .join('\n');
-
-      return {
-        content: [
-          {
-            type: 'text' as const,
-            text: `${message}\n\n${details}`,
-          },
-        ],
-        structuredContent: {
-          addedCount: successCount,
-          failedCount: failureCount,
-          results: result.results.map((item, index) => ({
-            type: args.items[index].type,
-            name: args.items[index].name,
-            success: item.success === true,
-            id: item.id ?? null,
-            error: item.error ?? null,
-          })),
-        },
-      };
-    } else {
-      // Every item failed. Report each item's reason; the overall error is only
-      // set when the batch failed before producing per-item results.
-      const itemFailures = result.results
-        .map((item, index) => {
-          const requested = args.items[index];
-          const label = requested
-            ? `${requested.type}: "${requested.name}"`
-            : `item ${index + 1}`;
-          return `- ${label} - Error: ${item.error || 'Unknown error'}`;
-        })
-        .join('\n');
-      const text = itemFailures
-        ? `Failed to add any of the ${result.results.length} items:\n${itemFailures}`
-        : `Failed to process batch operation: ${result.error || 'Unknown error'}`;
-      return {
-        content: [
-          {
-            type: 'text' as const,
-            text,
-          },
-        ],
-        isError: true,
-      };
-    }
+    return buildBatchAddResponse(args, result);
   } catch (err: unknown) {
     const error = err as Error;
     console.error(`Tool execution error: ${error.message}`);

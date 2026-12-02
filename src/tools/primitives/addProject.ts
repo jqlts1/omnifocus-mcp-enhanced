@@ -104,13 +104,27 @@ ${datePreamble}
   return script;
 }
 
+export interface AddProjectResult {
+  success: boolean;
+  projectId?: string;
+  /**
+   * True when the project exists in OmniFocus even though success is false (a
+   * step after creation failed). projectId is then set, so callers must not
+   * retry the creation.
+   */
+  created?: boolean;
+  error?: string;
+  removedSiblings?: string[];
+  missingTags?: string[];
+}
+
 /**
  * Add a project to OmniFocus
  */
 export async function addProject(
   params: AddProjectParams,
   overrides: Partial<TagWriteDependencies> = {},
-): Promise<{ success: boolean, projectId?: string, error?: string, removedSiblings?: string[], missingTags?: string[] }> {
+): Promise<AddProjectResult> {
   const deps = tagWriteDependencies(overrides);
   try {
     // The AppleScript assigns the first tag with each name, so reject an
@@ -151,6 +165,8 @@ export async function addProject(
         if (exclusivityResult.success === false) {
           return {
             success: false,
+            projectId,
+            created: true,
             error: `Created project ${projectId}, but applying its tags failed: ${exclusivityResult.error || 'unknown error'}`,
           };
         }

@@ -182,14 +182,17 @@ test('batch_add_items output schema carries per-item success and failure', () =>
   // This is the one batch tool that reports partial success.
   const parsed = batchAddItems.outputSchema.parse({
     addedCount: 1,
-    failedCount: 1,
+    createdCount: 2,
+    failedCount: 2,
     results: [
-      { type: 'task', name: 'Ok', success: true, id: 'task-1', error: null },
-      { type: 'project', name: 'Bad', success: false, id: null, error: 'boom' },
+      { type: 'task', name: 'Ok', success: true, created: true, id: 'task-1', error: null },
+      { type: 'project', name: 'Bad', success: false, created: false, id: null, error: 'boom' },
+      { type: 'task', name: 'Tagged', success: false, created: true, id: 'task-2', error: 'tag pass failed' },
     ],
   });
   assert.equal(parsed.addedCount, 1);
   assert.equal(parsed.results[1].id, null);
+  assert.equal(parsed.results[2].id, 'task-2');
 });
 
 test('batch_add_items output schema rejects a missing id key', () => {
