@@ -8,7 +8,43 @@ const APPLE_SCRIPT_VARIABLE_NAME_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;
 // seconds, fraction and UTC offset. Anything else is malformed input that would
 // otherwise be silently truncated to the date.
 const TIME_SUFFIX_PATTERN =
-  /^(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(?:Z|[+-]\d{2}(?::?\d{2})?)?)?$/i;
+  /^(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(?:Z|[+-](\d{2})(?::?(\d{2}))?)?)?$/i;
+
+const LEADING_DATE_PATTERN = /^(\d{4})-(\d{2})-(\d{2})/;
+
+interface WallClockTime {
+  hours: number;
+  minutes: number;
+  seconds: number;
+}
+
+/**
+ * Parse what follows a leading YYYY-MM-DD. Returns the wall-clock time, or
+ * midnight for date-only input, and throws on a malformed suffix, an
+ * out-of-range time, or an out-of-range UTC offset. Validation and AppleScript
+ * date construction both use this, so any accepted time is also the one written.
+ */
+function parseTimeSuffix(input: string, suffix: string): WallClockTime {
+  const timeMatch = TIME_SUFFIX_PATTERN.exec(suffix);
+  if (!timeMatch) {
+    throw new Error(`Invalid date string: ${input}`);
+  }
+  const [, hh, mm, ss, offsetHours, offsetMinutes] = timeMatch;
+  if (
+    (hh !== undefined && Number(hh) > 23) ||
+    (mm !== undefined && Number(mm) > 59) ||
+    (ss !== undefined && Number(ss) > 59) ||
+    (offsetHours !== undefined && Number(offsetHours) > 14) ||
+    (offsetMinutes !== undefined && Number(offsetMinutes) > 59)
+  ) {
+    throw new Error(`Invalid date string: ${input}`);
+  }
+  return {
+    hours: hh !== undefined ? Number(hh) : 0,
+    minutes: mm !== undefined ? Number(mm) : 0,
+    seconds: ss !== undefined ? Number(ss) : 0,
+  };
+}
 
 /**
  * Convert an input date string to an AppleScript-compatible, locale-independent
@@ -27,7 +63,7 @@ export function formatDateForAppleScript(isoDate: string): string {
   }
 
   const trimmed = isoDate.trim();
-  const dateOnlyMatch = /^(\d{4})-(\d{2})-(\d{2})/.exec(trimmed);
+  const dateOnlyMatch = LEADING_DATE_PATTERN.exec(trimmed);
 
   // Preserve explicit YYYY-MM-DD values as-is, with calendar validation.
   if (dateOnlyMatch) {
@@ -47,18 +83,7 @@ export function formatDateForAppleScript(isoDate: string): string {
 
     // Reject a valid date followed by a malformed or out-of-range time, so
     // "2026-12-01T25:00:00" fails instead of becoming local midnight.
-    const timeMatch = TIME_SUFFIX_PATTERN.exec(trimmed.slice(dateOnlyMatch[0].length));
-    if (!timeMatch) {
-      throw new Error(`Invalid date string: ${isoDate}`);
-    }
-    const [, hh, mm, ss] = timeMatch;
-    if (
-      (hh !== undefined && Number(hh) > 23) ||
-      (mm !== undefined && Number(mm) > 59) ||
-      (ss !== undefined && Number(ss) > 59)
-    ) {
-      throw new Error(`Invalid date string: ${isoDate}`);
-    }
+    parseTimeSuffix(isoDate, trimmed.slice(dateOnlyMatch[0].length));
 
     return `${y}-${m}-${d}`;
   }
@@ -110,8 +135,14 @@ export function appleScriptDateCode(isoDate: string, variableName: string): stri
   let hours = 0;
   let minutes = 0;
   let seconds = 0;
-  const timeMatch = /T(\d{2}):(\d{2})(?::(\d{2}))?/.exec(isoDate.trim());
-  if (timeMatch) {
+  const trimmed = isoDate.trim();
+  const leadingDate = LEADING_DATE_PATTERN.exec(trimmed);
+  // A leading YYYY-MM-DD goes through the same parser that validated it, so a
+  // space or lowercase "t" separator keeps its time instead of becoming midnight.
+  const timeMatch = leadingDate ? null : /T(\d{2}):(\d{2})(?::(\d{2}))?/.exec(trimmed);
+  if (leadingDate) {
+    ({ hours, minutes, seconds } = parseTimeSuffix(isoDate, trimmed.slice(leadingDate[0].length)));
+  } else if (timeMatch) {
     const parsedHours = Number(timeMatch[1]);
     const parsedMinutes = Number(timeMatch[2]);
     const parsedSeconds = timeMatch[3] ? Number(timeMatch[3]) : 0;

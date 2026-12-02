@@ -79,3 +79,21 @@ test('formatDateForAppleScript accepts valid time suffixes with seconds, fractio
 test('appleScriptDateCode refuses an out-of-range time instead of writing midnight', () => {
   assert.throws(() => appleScriptDateCode('2026-12-01T25:00:00', 'dueDateValue'), /Invalid date string/);
 });
+
+// Regression: validation accepted a space or lowercase "t" separator, but the
+// AppleScript builder only read an uppercase "T", so those times became midnight.
+test('appleScriptDateCode keeps the time for every accepted separator', () => {
+  for (const input of ['2026-12-01 08:30', '2026-12-01t08:30', '2026-12-01T08:30']) {
+    const code = appleScriptDateCode(input, 'v');
+    assert.match(code, /set hours of v to 8/, input);
+    assert.match(code, /set minutes of v to 30/, input);
+  }
+});
+
+test('formatDateForAppleScript rejects an out-of-range UTC offset', () => {
+  assert.throws(() => formatDateForAppleScript('2026-12-01T08:00:00+99:99'), /Invalid date string/);
+  assert.throws(() => formatDateForAppleScript('2026-12-01T08:00:00-15:00'), /Invalid date string/);
+  assert.throws(() => formatDateForAppleScript('2026-12-01T08:00:00+05:75'), /Invalid date string/);
+  assert.equal(formatDateForAppleScript('2026-12-01T08:00:00+14:00'), '2026-12-01');
+  assert.equal(formatDateForAppleScript('2026-12-01T08:00:00-0800'), '2026-12-01');
+});
