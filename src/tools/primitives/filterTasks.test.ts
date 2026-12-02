@@ -663,3 +663,19 @@ test('filterTasks OmniJS descending fallback keeps every name that starts with t
   // boundary; everything in the prefix range or below it must come back.
   assert.deepEqual(ids, ['edge', 'mid', 'below']);
 });
+
+test('filterTasks OmniJS filters on project and due-date presence', () => {
+  const tasks = [
+    task('with-project', { projectName: 'Alpha', dueDate: local(2026, 8, 1) }),
+    task('no-project', { projectName: null }),
+    task('undated', { projectName: 'Alpha' }),
+  ];
+  const noProject = runFilter(tasks, { hasProject: false }, NOW);
+  assert.deepEqual(noProject.tasks.map((item: any) => item.id), ['no-project']);
+  const withProject = runFilter(tasks, { hasProject: true }, NOW);
+  assert.deepEqual(withProject.tasks.map((item: any) => item.id).sort(), ['undated', 'with-project']);
+  const undated = runFilter(tasks, { hasDueDate: false }, NOW);
+  assert.deepEqual(undated.tasks.map((item: any) => item.id).sort(), ['no-project', 'undated']);
+  const counted = runFilter(tasks, { hasDueDate: true, countOnly: true }, NOW);
+  assert.equal(counted.total, 1);
+});

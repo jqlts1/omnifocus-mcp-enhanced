@@ -223,6 +223,9 @@
         if (args.modifiedBefore && !before(modifiedDate, args.modifiedBefore)) return false;
         if (args.modifiedAfter && !after(modifiedDate, args.modifiedAfter)) return false;
 
+        if (args.hasProject !== undefined && !!task.containingProject !== args.hasProject) return false;
+        if (args.hasDueDate !== undefined && !!task.dueDate !== args.hasDueDate) return false;
+
         const estimatedMinutes = task.estimatedMinutes;
         const hasEstimate = estimatedMinutes !== null && estimatedMinutes !== undefined && estimatedMinutes > 0;
         if (args.hasEstimate !== undefined && hasEstimate !== args.hasEstimate) return false;

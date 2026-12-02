@@ -331,10 +331,12 @@ ${JSON.stringify(inboxTasks.map(slimTask))}
 
 const ACTIVE_TASK_STATUSES = ['Available', 'Next', 'Blocked', 'DueSoon', 'Overdue'];
 
-// filter_tasks has no project-presence or due-date-presence filter, so those
-// two categories are counted by fetching every candidate and filtering here.
-// A capped fetch (the old 500/200) silently undercounted large databases.
-const ALL_MATCHES = Number.MAX_SAFE_INTEGER;
+// Every category is counted inside OmniFocus with the shared filter predicate
+// and only ten examples are fetched, so the scan stays small and exact on any
+// database size. Fetching full candidate sets to count them here could exceed
+// the script runner's output limit.
+const NO_PROJECT_FILTER = { taskStatus: ACTIVE_TASK_STATUSES, inInbox: false, hasProject: false };
+const FLAGGED_UNDATED_FILTER = { flagged: true, hasDueDate: false };
 
 interface TaskHealthDependencies {
   countTasks: typeof countTasks;
@@ -353,26 +355,26 @@ export async function buildTaskHealthScanPrompt(
     staleCount,
     noEstimateCount,
     activeCount,
+    noProjectCount,
+    flaggedUndatedCount,
     overdueTasks,
     staleTasks,
     noEstimateTasks,
-    activeOutsideInbox,
-    flaggedAll,
+    noProjectTasks,
+    flaggedUndated,
   ] = await Promise.all([
     dependencies.countTasks({ overdue: true }),
     dependencies.countTasks({ modifiedBefore: staleDate }),
     dependencies.countTasks({ hasEstimate: false, taskStatus: ['Available', 'Next'] }),
     dependencies.countTasks({ taskStatus: ACTIVE_TASK_STATUSES }),
+    dependencies.countTasks(NO_PROJECT_FILTER),
+    dependencies.countTasks(FLAGGED_UNDATED_FILTER),
     dependencies.fetchTasks({ overdue: true, sortBy: 'dueDate', sortOrder: 'asc' }, 10),
     dependencies.fetchTasks({ modifiedBefore: staleDate, sortBy: 'modifiedDate', sortOrder: 'asc' }, 10),
     dependencies.fetchTasks({ hasEstimate: false, taskStatus: ['Available', 'Next'], sortBy: 'name', sortOrder: 'asc' }, 10),
-    dependencies.fetchTasks({ taskStatus: ACTIVE_TASK_STATUSES, inInbox: false, sortBy: 'name', sortOrder: 'asc' }, ALL_MATCHES),
-    dependencies.fetchTasks({ flagged: true, sortBy: 'name', sortOrder: 'asc' }, ALL_MATCHES),
+    dependencies.fetchTasks({ ...NO_PROJECT_FILTER, sortBy: 'name', sortOrder: 'asc' }, 10),
+    dependencies.fetchTasks({ ...FLAGGED_UNDATED_FILTER, sortBy: 'name', sortOrder: 'asc' }, 10),
   ]);
-
-  // Filter the full candidate sets, then count; examples are a separate slice.
-  const noProjectTasks = activeOutsideInbox.filter((t) => !t.projectName && !t.inInbox);
-  const flaggedUndated = flaggedAll.filter((t) => !t.dueDate);
 
   const text = `run a task health scan using the omnifocus data below.
 
@@ -380,8 +382,8 @@ report these categories in order:
 1. 🔴 **Overdue**: ${overdueCount.total} tasks. show top 10 with due dates and project names.
 2. 🟡 **Stale** (not modified in 30+ days): ${staleCount.total} tasks. show top 10 with last-modified dates.
 3. ⚪ **No estimate**: ${noEstimateCount.total} actionable tasks without time estimates. show top 10.
-4. 📂 **No project**: ${noProjectTasks.length} non-inbox tasks without a containing project.
-5. 🚩 **Flagged but undated**: ${flaggedUndated.length} flagged tasks with no due date.
+4. 📂 **No project**: ${noProjectCount.total} non-inbox tasks without a containing project.
+5. 🚩 **Flagged but undated**: ${flaggedUndatedCount.total} flagged tasks with no due date.
 
 total active tasks (the denominator for every percentage): ${activeCount.total}.
 
@@ -407,10 +409,10 @@ no_estimate_tasks_json:
 ${JSON.stringify(noEstimateTasks.map(slimTask))}
 
 no_project_tasks_json:
-${JSON.stringify(noProjectTasks.slice(0, 10).map(slimTask))}
+${JSON.stringify(noProjectTasks.map(slimTask))}
 
 flagged_undated_tasks_json:
-${JSON.stringify(flaggedUndated.slice(0, 10).map(slimTask))}
+${JSON.stringify(flaggedUndated.map(slimTask))}
 `;
 
   return text;

@@ -96,54 +96,42 @@ test('registerPrompts exposes project_shaping as the fifth prompt', () => {
   assert.ok(captured.some((args) => args[0] === 'task_health_scan'));
 });
 
-// Regression: the no-project and flagged-undated counts came from the first 500
-// active and first 200 flagged tasks, so matches sorting past those caps were
-// left out of counts the prompt reports as exact.
-test('task health scan counts every no-project and flagged-undated task', async () => {
-  const activeOutsideInbox = [
-    ...Array.from({ length: 520 }, (_, index) => ({
-      id: `p-${index}`,
-      name: `With project ${String(index).padStart(3, '0')}`,
-      projectName: 'Home',
-      inInbox: false,
-    })),
-    ...Array.from({ length: 7 }, (_, index) => ({
-      id: `np-${index}`,
-      name: `Zz no project ${index}`,
-      projectName: null,
-      inInbox: false,
-    })),
-  ];
-  const flagged = [
-    ...Array.from({ length: 210 }, (_, index) => ({
-      id: `fd-${index}`,
-      name: `Flagged dated ${String(index).padStart(3, '0')}`,
-      dueDate: '2026-12-31T17:00:00.000Z',
-    })),
-    ...Array.from({ length: 5 }, (_, index) => ({
-      id: `fu-${index}`,
-      name: `Zz flagged undated ${index}`,
-      dueDate: null,
-    })),
-  ];
-
+// Regression: the no-project and flagged-undated counts first came from capped
+// fetches (undercounting), then from fetching every active and flagged task,
+// which could exceed the script runner's output limit. Both are now counted
+// inside OmniFocus, and only ten examples per category are fetched.
+test('task health scan counts no-project and flagged-undated tasks inside OmniFocus', async () => {
+  const fetchLimits: number[] = [];
   const text = await buildTaskHealthScanPrompt({
-    countTasks: (async (options: { taskStatus?: string[] }) => ({
-      total: options.taskStatus?.includes('Blocked') ? 900 : 3,
-      byStatus: {},
-    })) as never,
+    countTasks: (async (options: {
+      taskStatus?: string[];
+      hasProject?: boolean;
+      hasDueDate?: boolean;
+      inInbox?: boolean;
+      flagged?: boolean;
+    }) => {
+      if (options.hasProject === false && options.inInbox === false) return { total: 7000, byStatus: {} };
+      if (options.hasDueDate === false && options.flagged === true) return { total: 5000, byStatus: {} };
+      return { total: options.taskStatus?.includes('Blocked') ? 90000 : 3, byStatus: {} };
+    }) as never,
     fetchTasks: (async (
-      options: { inInbox?: boolean; flagged?: boolean },
+      options: { hasProject?: boolean; hasDueDate?: boolean },
       limit = 1000,
     ) => {
-      // Honour the requested limit, as filter_tasks does.
-      if (options.inInbox === false) return activeOutsideInbox.slice(0, limit);
-      if (options.flagged) return flagged.slice(0, limit);
+      fetchLimits.push(limit);
+      const make = (prefix: string) =>
+        Array.from({ length: limit }, (_, index) => ({ id: `${prefix}-${index}`, name: `${prefix} ${index}` }));
+      if (options.hasProject === false) return make('np');
+      if (options.hasDueDate === false) return make('fu');
       return [];
     }) as never,
   });
 
-  assert.match(text, /\*\*No project\*\*: 7 non-inbox tasks/);
-  assert.match(text, /\*\*Flagged but undated\*\*: 5 flagged tasks/);
-  assert.match(text, /total active tasks \(the denominator for every percentage\): 900\./);
+  assert.match(text, /\*\*No project\*\*: 7000 non-inbox tasks/);
+  assert.match(text, /\*\*Flagged but undated\*\*: 5000 flagged tasks/);
+  assert.match(text, /total active tasks \(the denominator for every percentage\): 90000\./);
+  assert.ok(fetchLimits.every((limit) => limit <= 10), `fetch limits: ${fetchLimits.join(', ')}`);
+  const examples = /no_project_tasks_json:\n(.*)\n/.exec(text);
+  assert.ok(examples);
+  assert.equal(JSON.parse(examples[1]).length, 10);
 });
