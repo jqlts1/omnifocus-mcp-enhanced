@@ -380,14 +380,22 @@
       const nextTask = gen ? gen.generated : (step.advancedInPlace ? step.task : null);
       if (gen) generatedTaskId = primaryKey(gen.generated);
       if (nextTask) {
-        try {
-          const rule = nextTask.repetitionRule;
-          if (rule) {
-            const next = rule.firstDateAfterDate(new Date());
-            nextOccurrence = next ? next.toISOString() : null;
+        // Report the date OmniFocus actually scheduled on the next occurrence.
+        // Computing it from the rule relative to now can disagree with the
+        // anchor OmniFocus advanced to; the rule is only a fallback for a next
+        // task that carries no dates.
+        const scheduled = scheduleSnapshot(nextTask);
+        nextOccurrence = scheduled.dueDate || scheduled.deferDate || scheduled.plannedDate || null;
+        if (!nextOccurrence) {
+          try {
+            const rule = nextTask.repetitionRule;
+            if (rule) {
+              const next = rule.firstDateAfterDate(new Date());
+              nextOccurrence = next ? next.toISOString() : null;
+            }
+          } catch (_error) {
+            nextOccurrence = null;
           }
-        } catch (_error) {
-          nextOccurrence = null;
         }
       }
 

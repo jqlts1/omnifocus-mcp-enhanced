@@ -303,7 +303,8 @@ test('batch complete script reports the requested task as the next occurrence wi
   assert.equal(run.result.success, true, run.result.error);
   assert.equal(run.result.items[0].taskId, 'task-repeat');
   assert.equal(run.result.items[0].generatedTaskId, null);
-  assert.equal(run.result.items[0].nextOccurrence, '2026-08-01T10:00:00.000Z');
+  // The date OmniFocus advanced the requested task to, not a rule computation.
+  assert.equal(run.result.items[0].nextOccurrence, '2026-08-08T10:00:00.000Z');
   assert.ok(run.tasks.find((t) => t.id.primaryKey === 'task-repeat'));
 });
 
