@@ -123,6 +123,19 @@ test('embedded reader matches an attachment name case-insensitively', () => {
   assert.equal(result.attachment?.id, 'embedded-2');
 });
 
+// Regression: a whitespace-only filename was listed as "attachment-N" but the
+// reader matched and returned the raw whitespace, so a lookup by the listed
+// name failed and the reply normalized to the wrong position.
+test('embedded reader reads a whitespace-only filename under its listed fallback name', () => {
+  const byName = runEmbeddedReader({ taskId: 'task-1', attachmentName: 'attachment-2' }, ['a.pdf', '   ']);
+  assert.equal(byName.success, true);
+  assert.equal(byName.attachment?.id, 'embedded-2');
+  assert.equal(byName.attachment?.name, 'attachment-2');
+
+  const byId = runEmbeddedReader({ taskId: 'task-1', attachmentId: 'embedded-2' }, ['a.pdf', '   ']);
+  assert.equal(byId.attachment?.name, 'attachment-2');
+});
+
 const identity = (path: string) => path;
 
 test('resolveLinkedAttachmentPath allows files inside the user home directory', () => {
