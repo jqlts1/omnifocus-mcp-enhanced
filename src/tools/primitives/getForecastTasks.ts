@@ -43,6 +43,32 @@ export interface ForecastGroup {
   tasks: TaskTreeNode[];
 }
 
+type ForecastTask = TaskTreeNode & { isDue?: boolean };
+
+/**
+ * The top-level tasks to show in each forecast date group. With subtasks
+ * expanded, a task is dropped only when an expanded copy of it already appears
+ * under another task in the same date group with the same due/defer
+ * classification. A child due tomorrow stays in tomorrow's group even when it
+ * is also shown under its parent in today's group.
+ */
+export function selectForecastGroupTasks(
+  tasksByDate: Record<string, ForecastTask[]>,
+  showSubtasks: boolean,
+): Record<string, ForecastTask[]> {
+  const selected: Record<string, ForecastTask[]> = {};
+  for (const date of Object.keys(tasksByDate)) {
+    const groupTasks = tasksByDate[date] || [];
+    const kept = new Set<string>();
+    for (const isDue of [true, false]) {
+      const sameClassification = groupTasks.filter((task) => !!task.isDue === isDue);
+      dedupeExpandedTopLevelTasks(sameClassification, showSubtasks).forEach((task) => kept.add(task.id));
+    }
+    selected[date] = groupTasks.filter((task) => kept.has(task.id));
+  }
+  return selected;
+}
+
 export interface GetForecastTasksResult extends TaskReadResult {
   /** The same tasks the text shows, kept grouped by their forecast date. */
   groups: ForecastGroup[];
@@ -79,17 +105,13 @@ export async function getForecastTasks(options: GetForecastTasksOptions = {}): P
       
       if (data.tasksByDate && typeof data.tasksByDate === 'object') {
         const dates = Object.keys(data.tasksByDate).sort();
-        const allTasks = dates.flatMap(date => data.tasksByDate[date] as TaskTreeNode[]);
-        const displayedTaskIds = new Set(
-          dedupeExpandedTopLevelTasks(allTasks, showSubtasks).map(task => task.id),
-        );
+        const displayedByDate = selectForecastGroupTasks(data.tasksByDate, showSubtasks);
         
         if (dates.length === 0) {
           output += "🎉 No tasks due in the forecast period - enjoy the calm!\n";
         } else {
           dates.forEach(dateStr => {
-            const tasks = (data.tasksByDate[dateStr] as TaskTreeNode[])
-              .filter(task => displayedTaskIds.has(task.id));
+            const tasks = displayedByDate[dateStr];
             if (!tasks || tasks.length === 0) return;
             groups.push({ date: dateStr, tasks });
             

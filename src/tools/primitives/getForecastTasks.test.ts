@@ -3,7 +3,47 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
 
-import { getForecastDateCategory, parseLocalDateKey } from './getForecastTasks.js';
+import {
+  getForecastDateCategory,
+  parseLocalDateKey,
+  selectForecastGroupTasks,
+} from './getForecastTasks.js';
+
+function node(id: string, isDue: boolean, children: any[] = []): any {
+  return { id, name: id, isDue, children, childrenCount: children.length };
+}
+
+// Regression: dedupe ran across all dates, so a child due tomorrow vanished
+// from tomorrow's group because an expanded copy appeared under its parent in
+// today's group.
+test('forecast keeps a child in its own date group when its parent is in another', () => {
+  const childCopy = node('child', true);
+  const groups = selectForecastGroupTasks(
+    {
+      '2026-08-01': [node('parent', true, [childCopy])],
+      '2026-08-02': [node('child', true)],
+    },
+    true,
+  );
+  assert.deepEqual(groups['2026-08-01'].map((task) => task.id), ['parent']);
+  assert.deepEqual(groups['2026-08-02'].map((task) => task.id), ['child']);
+});
+
+test('forecast drops a child shown under its parent in the same group and classification', () => {
+  const groups = selectForecastGroupTasks(
+    { '2026-08-01': [node('parent', true, [node('child', true)]), node('child', true)] },
+    true,
+  );
+  assert.deepEqual(groups['2026-08-01'].map((task) => task.id), ['parent']);
+});
+
+test('forecast keeps a deferred child listed apart from a due parent on the same date', () => {
+  const groups = selectForecastGroupTasks(
+    { '2026-08-01': [node('parent', true, [node('child', false)]), node('child', false)] },
+    true,
+  );
+  assert.deepEqual(groups['2026-08-01'].map((task) => task.id), ['parent', 'child']);
+});
 
 test('parseLocalDateKey preserves local calendar components', () => {
   const date = parseLocalDateKey('2026-06-20');
