@@ -145,3 +145,14 @@ test('structured-output counts in the READMEs and cookbooks match the server', (
     assert.equal(rows.length, withSchema, `${name} structured-output table must list ${withSchema} tools`);
   }
 });
+
+// The cursor fingerprint binds subtask expansion, so the cookbooks must not
+// tell callers they can change task-tree rendering between pages.
+test('cookbooks describe subtask expansion as bound to the filter_tasks cursor', () => {
+  const english = readDoc('docs/cookbook.md');
+  assert.doesNotMatch(english, /task-tree rendering may change between pages/);
+  assert.match(english, /`showSubtasks`, and `maxSubtaskDepth` while expansion is on, decide which matches are paginated/);
+  const chinese = readDoc('docs/cookbook.zh.md');
+  assert.doesNotMatch(chinese, /翻页时可以修改 `limit`、`outputMode` 和任务树展示参数/);
+  assert.match(chinese, /`showSubtasks`（以及展开时的 `maxSubtaskDepth`）决定哪些匹配项参与分页/);
+});

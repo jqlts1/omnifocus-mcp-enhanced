@@ -119,7 +119,7 @@ When a filtered result has more tasks, `filter_tasks` returns an opaque next cur
 }
 ```
 
-Changing filters or sorting invalidates the cursor. `limit`, `outputMode`, and task-tree rendering may change between pages. Each page reads current OmniFocus state, so pagination is real-time best effort rather than a snapshot.
+Changing filters or sorting invalidates the cursor, and so does changing subtask expansion: `showSubtasks`, and `maxSubtaskDepth` while expansion is on, decide which matches are paginated, so they are bound to the cursor. `limit` and `outputMode` may change between pages. Each page reads current OmniFocus state, so pagination is real-time best effort rather than a snapshot.
 
 ### 4. 🌟 **NEW: Native Custom Perspective Access**
 
