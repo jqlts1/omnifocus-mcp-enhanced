@@ -198,12 +198,21 @@ test('batch_add_items output schema carries per-item success and failure', () =>
 test('batch_add_items output schema rejects a missing id key', () => {
   // `id` is nullable but not optional: omitting it would hide whether the item
   // produced an object.
-  assert.throws(() =>
-    batchAddItems.outputSchema.parse({
-      addedCount: 1,
-      failedCount: 0,
-      results: [{ type: 'task', name: 'Ok', success: true, error: null }],
-    }),
+  // Every other required field is present, so only the missing id can fail.
+  const valid = {
+    addedCount: 1,
+    createdCount: 1,
+    failedCount: 0,
+    results: [{ type: 'task', name: 'Ok', success: true, created: true, id: 'task-1', error: null }],
+  };
+  assert.doesNotThrow(() => batchAddItems.outputSchema.parse(valid));
+
+  const { id: _omitted, ...withoutId } = valid.results[0];
+  const result = batchAddItems.outputSchema.safeParse({ ...valid, results: [withoutId] });
+  assert.equal(result.success, false);
+  assert.deepEqual(
+    result.error?.issues.map((issue) => issue.path.join('.')),
+    ['results.0.id'],
   );
 });
 
