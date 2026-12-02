@@ -276,7 +276,9 @@ export function createHandler(dependencies: GetTasksDependencies) {
           text = result.text;
           tasks = result.tasks;
           extras.matchedTags = result.matchedTags;
-          extras.availableTags = result.availableTags;
+          if (result.availableTags.length > 0) {
+            extras.availableTags = result.availableTags;
+          }
           break;
         }
         case 'custom': {

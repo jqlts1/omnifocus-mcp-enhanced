@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createHandler, schema } from './getTasks.js';
 import { getCustomPerspectiveTasks } from '../primitives/getCustomPerspectiveTasks.js';
+import { getTasksByTag } from '../primitives/getTasksByTag.js';
 
 const extra = undefined as never;
 
@@ -167,6 +168,25 @@ test('get_tasks custom source reports a failed perspective read as isError', asy
   assert.equal('isError' in result && result.isError, true);
   assert.equal('structuredContent' in result, false);
   assert.match(result.content[0].text, /Perspective not found: Todya/);
+});
+
+test('get_tasks tag source leaves out availableTags when tasks matched', async () => {
+  const { dependencies } = stubDependencies();
+  const handler = createHandler({
+    ...dependencies,
+    getTasksByTag: (options) =>
+      getTasksByTag(options, async () => ({
+        tasks: [{ id: 'tag-1', name: 'Tagged' }],
+        matchedTags: ['Work'],
+        availableTags: ['Home', 'Work', 'Errands'],
+      })),
+  });
+
+  const result = await handler({ source: 'tag', tagName: 'Work' }, extra);
+
+  assert.ok('structuredContent' in result);
+  assert.equal('availableTags' in result.structuredContent, false);
+  assert.deepEqual((result.structuredContent as Record<string, unknown>).matchedTags, ['Work']);
 });
 
 test('get_tasks custom source returns success for an existing empty perspective', async () => {

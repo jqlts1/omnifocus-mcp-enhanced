@@ -16,7 +16,15 @@ export interface GetTasksByTagResult extends TaskReadResult {
   availableTags: string[];
 }
 
-export async function getTasksByTag(options: GetTasksByTagOptions): Promise<GetTasksByTagResult> {
+/** Cap on structured tag suggestions; the text shows the first 10. */
+export const MAX_TAG_SUGGESTIONS = 50;
+
+type RunScript = (scriptPath: string, args?: any) => Promise<any>;
+
+export async function getTasksByTag(
+  options: GetTasksByTagOptions,
+  runScript: RunScript = executeOmniFocusScript,
+): Promise<GetTasksByTagResult> {
   const { tagName, hideCompleted = true, exactMatch = false, showSubtasks = false, maxSubtaskDepth } = options;
   
   if (!tagName || tagName.trim() === '') {
@@ -25,7 +33,7 @@ export async function getTasksByTag(options: GetTasksByTagOptions): Promise<GetT
   
   try {
     // Execute the tasks by tag script
-    const result = await executeOmniFocusScript('@tasksByTag.js', { 
+    const result = await runScript('@tasksByTag.js', {
       tagName: tagName.trim(),
       hideCompleted: hideCompleted,
       exactMatch,
@@ -48,7 +56,12 @@ export async function getTasksByTag(options: GetTasksByTagOptions): Promise<GetT
       // Format the tasks by tag
       let allDisplayedTasks: TaskTreeNode[] = [];
       const matchedTags: string[] = Array.isArray(data.matchedTags) ? data.matchedTags : [];
-      const availableTags: string[] = Array.isArray(data.availableTags) ? data.availableTags : [];
+      // The script always lists every active tag. Suggestions are only useful
+      // when nothing matched, so return them (capped) only in that case.
+      const nothingMatched = !Array.isArray(data.tasks) || data.tasks.length === 0;
+      const availableTags: string[] = nothingMatched && Array.isArray(data.availableTags)
+        ? data.availableTags.slice(0, MAX_TAG_SUGGESTIONS)
+        : [];
       const searchType = exactMatch ? 'exact match' : 'partial match';
       let output = `# 🏷 TASKS WITH TAG: "${tagName}" (${searchType})\n\n`;
       
