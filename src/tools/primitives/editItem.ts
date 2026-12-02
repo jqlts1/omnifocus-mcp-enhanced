@@ -549,12 +549,16 @@ export async function editItem(params: EditItemParams, overrides: Partial<TagWri
     const deps = tagWriteDependencies(overrides);
     // Check only the lists the script will use: a non-empty replaceTags takes
     // precedence and the script ignores addTags/removeTags.
+    // Tag operations exist only in the task branch of the script, so a project
+    // edit ignores tag fields and is never blocked by them.
     const replacing = !!(params.replaceTags && params.replaceTags.length > 0);
-    const ambiguity = await deps.findAmbiguousTagNames(
-      replacing
-        ? params.replaceTags!
-        : [...(params.addTags || []), ...(params.removeTags || [])],
-    );
+    const ambiguity = params.itemType !== 'task'
+      ? null
+      : await deps.findAmbiguousTagNames(
+        replacing
+          ? params.replaceTags!
+          : [...(params.addTags || []), ...(params.removeTags || [])],
+      );
     if (ambiguity) {
       return { success: false, error: ambiguity };
     }

@@ -231,3 +231,18 @@ test('edit_item prechecks only the tag lists the script will use', async () => {
   assert.equal(adding.success, false);
   assert.deepEqual(checked[1], ['Low', 'High']);
 });
+
+// Regression: project edits ignore tag fields, but the precheck still rejected
+// an ambiguous name in them and blocked the rename.
+test('edit_item does not precheck tag fields on a project edit', async () => {
+  let checked = 0;
+  const { deps } = recordingDeps({
+    findAmbiguousTagNames: async () => {
+      checked += 1;
+      return AMBIGUOUS;
+    },
+  });
+  const result = await editItem({ itemType: 'project', id: 'project-1', newName: 'Renamed', addTags: ['High'] }, deps);
+  assert.equal(result.success, true, result.error);
+  assert.equal(checked, 0);
+});
