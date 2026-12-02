@@ -419,10 +419,14 @@ test('filterTasks OmniJS keeps a matching grandchild below the depth limit', () 
   const grandchild = task('grandchild', { name: 'Match grandchild' });
   const middle = task('middle', { name: 'Other', children: [grandchild] });
   const parent = task('parent', { name: 'Match parent', children: [middle] });
+  // searchText is the filter's search key; with it, the middle task does not
+  // match and is only expanded context under the parent.
   const result = runFilter([parent, middle, grandchild], {
-    sortBy: 'name', search: 'Match', showSubtasks: true, maxSubtaskDepth: 1,
+    sortBy: 'name', searchText: 'Match', showSubtasks: true, maxSubtaskDepth: 1,
   }, NOW);
   assert.deepEqual(result.tasks.map((item: any) => item.id).sort(), ['grandchild', 'parent']);
+  const parentNode = result.tasks.find((item: any) => item.id === 'parent');
+  assert.deepEqual((parentNode.children || []).map((item: any) => item.id), ['middle']);
   assert.equal(allIds(result.tasks).filter((id) => id === 'grandchild').length, 1);
 });
 
