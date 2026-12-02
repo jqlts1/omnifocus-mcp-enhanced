@@ -3,7 +3,7 @@ import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 
-import { findAmbiguousTagNames, type TagWriteDependencies } from './applyTagsExclusive.js';
+import { applyTagsExclusive, findAmbiguousTagNames, type TagWriteDependencies } from './applyTagsExclusive.js';
 import { addOmniFocusTask } from './addOmniFocusTask.js';
 import { addProject } from './addProject.js';
 import { editItem } from './editItem.js';
@@ -168,4 +168,66 @@ test('checkTagNames script compares names case-insensitively like AppleScript', 
 test('findAmbiguousTagNames fails closed when the reply has no ambiguity list', async () => {
   const error = await findAmbiguousTagNames(['High'], async () => ({ success: true }));
   assert.match(error || '', /Could not check tag names: unexpected response/);
+});
+
+// Regression: the de-duplication map was a plain object, so "constructor",
+// "toString" and similar names read as already checked and skipped the check.
+test('checkTagNames script checks names that collide with Object.prototype keys', () => {
+  const dir = new URL('../../utils/omnifocusScripts/', import.meta.url);
+  const source =
+    readFileSync(new URL('tagAssignmentHelpers.js', dir), 'utf8') +
+    '\n' +
+    readFileSync(new URL('checkTagNames.js', dir), 'utf8');
+  for (const name of ['constructor', 'toString', 'hasOwnProperty', '__proto__']) {
+    const tags = [
+      { id: { primaryKey: `${name}-1` }, name },
+      { id: { primaryKey: `${name}-2` }, name },
+    ];
+    const flattenedTags = Object.assign(tags.slice(), {
+      byName: (n: string) => tags.find((t) => t.name === n) || null,
+    });
+    const result = JSON.parse(String(vm.runInNewContext(source, {
+      injectedArgs: { tagNames: [name] },
+      flattenedTags,
+      JSON,
+      String,
+      Array,
+      Set,
+    })));
+    assert.equal(result.ambiguous.length, 1, name);
+  }
+});
+
+// Regression: the JXA wrapper reports a failed evaluation as { error } with no
+// success field, which passed the callers' success === false checks.
+test('applyTagsExclusive treats a reply without success: true as a failure', async () => {
+  const wrapperError = await applyTagsExclusive('task-1', ['Low'], 'add', async () => ({ error: 'denied' }));
+  assert.deepEqual(wrapperError, { success: false, error: 'denied' });
+  const empty = await applyTagsExclusive('task-1', ['Low'], 'add', async () => ({}));
+  assert.equal(empty.success, false);
+  const ok = await applyTagsExclusive('task-1', ['Low'], 'add', async () =>
+    JSON.stringify({ success: true, applied: ['Low'], removedSiblings: [], missing: [] }));
+  assert.equal(ok.success, true);
+});
+
+// Regression: the precheck also rejected ambiguous names in addTags/removeTags,
+// which the script ignores when replaceTags is non-empty, blocking a valid edit.
+test('edit_item prechecks only the tag lists the script will use', async () => {
+  const checked: string[][] = [];
+  const { deps } = recordingDeps({
+    findAmbiguousTagNames: async (names) => {
+      checked.push(names.slice());
+      return names.includes('High') ? AMBIGUOUS : null;
+    },
+  });
+  const replacing = await editItem(
+    { itemType: 'task', id: 'task-1', replaceTags: ['Low'], addTags: ['High'], removeTags: ['High'] },
+    deps,
+  );
+  assert.equal(replacing.success, true, replacing.error);
+  assert.deepEqual(checked[0], ['Low']);
+
+  const adding = await editItem({ itemType: 'task', id: 'task-1', addTags: ['Low'], removeTags: ['High'] }, deps);
+  assert.equal(adding.success, false);
+  assert.deepEqual(checked[1], ['Low', 'High']);
 });

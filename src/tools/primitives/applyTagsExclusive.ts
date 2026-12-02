@@ -1,5 +1,7 @@
 import { executeAppleScript, executeOmniFocusScript } from '../../utils/scriptExecution.js';
 
+type RunScript = (scriptPath: string, args?: any) => Promise<any>;
+
 export interface ApplyTagsExclusiveResult {
   success: boolean;
   applied?: string[];
@@ -22,9 +24,10 @@ export interface ApplyTagsExclusiveResult {
 export async function applyTagsExclusive(
   taskId: string,
   tagNames: string[],
-  mode: 'add' | 'replace' = 'add'
+  mode: 'add' | 'replace' = 'add',
+  runScript: RunScript = executeOmniFocusScript,
 ): Promise<ApplyTagsExclusiveResult> {
-  const result = await executeOmniFocusScript('@applyTagsExclusive.js', {
+  let result: any = await runScript('@applyTagsExclusive.js', {
     taskId,
     tagNames,
     mode,
@@ -32,16 +35,24 @@ export async function applyTagsExclusive(
 
   if (typeof result === 'string') {
     try {
-      return JSON.parse(result) as ApplyTagsExclusiveResult;
+      result = JSON.parse(result);
     } catch {
       return { success: false, error: result };
     }
   }
 
+  // Only an explicit success counts. The JXA wrapper reports a failed
+  // evaluation as { error } with no success field, which callers checking
+  // success === false would otherwise treat as success.
+  if (!result || result.success !== true) {
+    return {
+      success: false,
+      error: (result && result.error) || 'unexpected response from the exclusive tag pass',
+    };
+  }
+
   return result as ApplyTagsExclusiveResult;
 }
-
-type RunScript = (scriptPath: string, args?: any) => Promise<any>;
 
 /**
  * Read-only check that every tag name resolves to at most one tag. The

@@ -547,11 +547,14 @@ export async function editItem(params: EditItemParams, overrides: Partial<TagWri
     // The AppleScript clears, adds and removes tags by name using the first
     // match, so reject an ambiguous name before anything is written.
     const deps = tagWriteDependencies(overrides);
-    const ambiguity = await deps.findAmbiguousTagNames([
-      ...(params.replaceTags || []),
-      ...(params.addTags || []),
-      ...(params.removeTags || []),
-    ]);
+    // Check only the lists the script will use: a non-empty replaceTags takes
+    // precedence and the script ignores addTags/removeTags.
+    const replacing = !!(params.replaceTags && params.replaceTags.length > 0);
+    const ambiguity = await deps.findAmbiguousTagNames(
+      replacing
+        ? params.replaceTags!
+        : [...(params.addTags || []), ...(params.removeTags || [])],
+    );
     if (ambiguity) {
       return { success: false, error: ambiguity };
     }

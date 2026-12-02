@@ -7,10 +7,12 @@
     const args = (typeof injectedArgs !== 'undefined') ? injectedArgs : {};
     const tagNames = Array.isArray(args.tagNames) ? args.tagNames : [];
     const ambiguous = [];
-    const seen = {};
+    // A Set, not a plain object: names such as "constructor" are already
+    // truthy keys on Object.prototype and would skip the check.
+    const seen = new Set();
     tagNames.forEach(name => {
-      if (seen[name]) return;
-      seen[name] = true;
+      if (seen.has(name)) return;
+      seen.add(name);
       const lookup = tagResolveUniqueByName(name);
       if (lookup.error) ambiguous.push(lookup.error);
     });
