@@ -156,3 +156,25 @@ test('cookbooks describe subtask expansion as bound to the filter_tasks cursor',
   assert.doesNotMatch(chinese, /翻页时可以修改 `limit`、`outputMode` 和任务树展示参数/);
   assert.match(chinese, /`showSubtasks`（以及展开时的 `maxSubtaskDepth`）决定哪些匹配项参与分页/);
 });
+
+// The text-only paragraph must name exactly the tools that have no output
+// schema, and must not promise that every creation returns an ID as data.
+test('cookbooks name exactly the text-only tools', () => {
+  const textOnly: string[] = [];
+  registerTools({
+    registerTool: (name: string, config?: { outputSchema?: unknown }) => {
+      if (!(config && 'outputSchema' in config)) textOnly.push(name);
+    },
+  } as never);
+
+  for (const name of ['docs/cookbook.md', 'docs/cookbook.zh.md']) {
+    const doc = readDoc(name);
+    const start = doc.search(/The remaining \d+ tools|其余 \d+ 个工具/);
+    assert.ok(start >= 0, `${name} must keep its text-only paragraph`);
+    const paragraph = doc.slice(start, doc.indexOf('\n\n', start));
+    const named = [...new Set(paragraph.match(/`[a-z_]+`/g)?.map((t) => t.slice(1, -1)) ?? [])]
+      .filter((t) => t !== 'add');
+    assert.deepEqual(named.sort(), textOnly.slice().sort(), `${name} text-only list`);
+    assert.doesNotMatch(paragraph, /Every tool that creates an object|所有创建对象的工具/);
+  }
+});

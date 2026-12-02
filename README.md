@@ -307,7 +307,7 @@ Only open the image attachment if there is one.
 | 🗂️ **Folders & tags** | Nested hierarchies with cycle protection and exclusive tag groups | `manage_folders`, `manage_tags` |
 | 📋 **Review workflow** | Native OmniFocus review metadata, marked in verified batches | `get_projects`, `mark_projects_reviewed` |
 | 🖼️ **Attachments** | Inspect metadata first, open images only when needed | `read_task_attachment` |
-| 📤 **Structured output** | 16 tools return `structuredContent` next to their text, so IDs and per-item outcomes arrive as data | `filter_tasks`, `get_tasks`, `get_projects`, `manage_folders`, `manage_tags`, `count_tasks`, the five `batch_*` tools, and every tool that creates an object (`add_omnifocus_task`, `add_project`, `create_project_from_outline`, `duplicate_task`, `mark_projects_reviewed`) |
+| 📤 **Structured output** | 16 tools return `structuredContent` next to their text, so IDs and per-item outcomes arrive as data | `filter_tasks`, `get_tasks`, `get_projects`, `manage_folders`, `manage_tags`, `count_tasks`, the five `batch_*` tools, the creation tools `add_omnifocus_task`, `add_project`, `create_project_from_outline` and `duplicate_task`, and `mark_projects_reviewed` |
 
 Runnable examples for every row are in the **[Cookbook](https://github.com/jqlts1/omnifocus-mcp-enhanced/blob/main/docs/cookbook.md)**.
 

@@ -652,7 +652,7 @@ ignores structured output sees exactly what it saw before.
 | `add_project` | `projectId`, plus `removedSiblings` and `missingTags` |
 | `create_project_from_outline` | `projectId`, `taskCount`, `items[]`, and `affectedPaths` |
 | `duplicate_task` | `newTaskId`, `name`, `childrenCount` |
-| `mark_projects_reviewed` | `reviewedAt`, `count`, `projects[]` |
+| `mark_projects_reviewed` | `reviewedAt`, `count`, `projects[]` for the existing projects it updated |
 
 A `filter_tasks` response, abbreviated:
 
@@ -683,6 +683,8 @@ Two details worth knowing:
 
 The remaining 10 tools still return text only. `dump_database` is an export
 format rather than a result you select from, `read_task_attachment` returns image
-content, and the rest are single-item edits or removals whose text already
-states the ID they affected. Every tool that creates an object returns its new
-ID as data.
+content, `get_task_by_id` is a single-task read, and `manage_perspectives` and
+`manage_task_notifications` (including its `add` action) report in text. The
+rest (`edit_item`, `move_task`, `remove_item`, `append_to_note`,
+`set_repetition_rule`) are single-item writes whose text states the ID they
+affected.

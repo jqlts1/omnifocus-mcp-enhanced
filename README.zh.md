@@ -286,7 +286,7 @@ npx -y mcporter@latest --config $(ls -t ~/.mcporter/generated/*.json | head -1) 
 | 🗂️ **Folder 与标签** | 嵌套层级，带环路保护和互斥标签组 | `manage_folders`、`manage_tags` |
 | 📋 **回顾流程** | 使用 OmniFocus 原生回顾元数据，批量标记并验证 | `get_projects`、`mark_projects_reviewed` |
 | 🖼️ **附件** | 先看元数据，需要时才打开图片 | `read_task_attachment` |
-| 📤 **结构化输出** | 16 个工具在文本旁同时返回 `structuredContent`，ID 与逐项结果以数据形式到达 | `filter_tasks`、`get_tasks`、`get_projects`、`manage_folders`、`manage_tags`、`count_tasks`、五个 `batch_*`，以及所有创建对象的工具（`add_omnifocus_task`、`add_project`、`create_project_from_outline`、`duplicate_task`、`mark_projects_reviewed`） |
+| 📤 **结构化输出** | 16 个工具在文本旁同时返回 `structuredContent`，ID 与逐项结果以数据形式到达 | `filter_tasks`、`get_tasks`、`get_projects`、`manage_folders`、`manage_tags`、`count_tasks`、五个 `batch_*`，创建类工具 `add_omnifocus_task`、`add_project`、`create_project_from_outline`、`duplicate_task`，以及 `mark_projects_reviewed` |
 
 每一行对应的可运行示例都在 **[示例大全](https://github.com/jqlts1/omnifocus-mcp-enhanced/blob/main/docs/cookbook.zh.md)**。
 

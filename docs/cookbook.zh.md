@@ -520,7 +520,7 @@ get_tasks {
 | `add_project` | `projectId`，另有 `removedSiblings` 和 `missingTags` |
 | `create_project_from_outline` | `projectId`、`taskCount`、`items[]`、`affectedPaths` |
 | `duplicate_task` | `newTaskId`、`name`、`childrenCount` |
-| `mark_projects_reviewed` | `reviewedAt`、`count`、`projects[]` |
+| `mark_projects_reviewed` | `reviewedAt`、`count`，以及被更新的已有项目 `projects[]` |
 
 一个 `filter_tasks` 的返回（节选）：
 
@@ -544,4 +544,4 @@ get_tasks {
 - **失败不带结构化内容。** 调用失败时返回 `isError: true` 和纯文本。MCP SDK 对错误结果豁免输出校验，所以没有任何 schema 描述错误形状——先读 `isError`。
 - **混合操作的工具以 `action` 为键。** `manage_folders` 和 `manage_tags` 路由五个 action，返回的东西确实不同，所以只有 `action` 一定存在，其余都是可选的。先读 `action`，再读该 action 产出的字段。
 
-其余 10 个工具仍然只返回文本。`dump_database` 是导出格式而不是供你挑选的结果，`read_task_attachment` 返回的是图片内容，剩下的是单条编辑或删除，其文本本身已经写明了受影响的 ID。所有创建对象的工具都会以数据形式返回新 ID。
+其余 10 个工具仍然只返回文本。`dump_database` 是导出格式而不是供你挑选的结果，`read_task_attachment` 返回的是图片内容，`get_task_by_id` 是单任务读取，`manage_perspectives` 和 `manage_task_notifications`（包括其 `add` 操作）以文本报告结果。其余（`edit_item`、`move_task`、`remove_item`、`append_to_note`、`set_repetition_rule`）是单条写入，其文本写明了受影响的 ID。
