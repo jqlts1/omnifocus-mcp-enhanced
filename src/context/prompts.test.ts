@@ -4,6 +4,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import {
   buildDailyReviewPrompt,
   buildProjectShapingPrompt,
+  buildTaskHealthScanPrompt,
   registerPrompts,
 } from './prompts.js';
 import type { ZodType } from 'zod';
@@ -93,4 +94,56 @@ test('registerPrompts exposes project_shaping as the fifth prompt', () => {
   assert.equal(captured.length, 6);
   assert.ok(captured.some((args) => args[0] === 'project_shaping'));
   assert.ok(captured.some((args) => args[0] === 'task_health_scan'));
+});
+
+// Regression: the no-project and flagged-undated counts came from the first 500
+// active and first 200 flagged tasks, so matches sorting past those caps were
+// left out of counts the prompt reports as exact.
+test('task health scan counts every no-project and flagged-undated task', async () => {
+  const activeOutsideInbox = [
+    ...Array.from({ length: 520 }, (_, index) => ({
+      id: `p-${index}`,
+      name: `With project ${String(index).padStart(3, '0')}`,
+      projectName: 'Home',
+      inInbox: false,
+    })),
+    ...Array.from({ length: 7 }, (_, index) => ({
+      id: `np-${index}`,
+      name: `Zz no project ${index}`,
+      projectName: null,
+      inInbox: false,
+    })),
+  ];
+  const flagged = [
+    ...Array.from({ length: 210 }, (_, index) => ({
+      id: `fd-${index}`,
+      name: `Flagged dated ${String(index).padStart(3, '0')}`,
+      dueDate: '2026-12-31T17:00:00.000Z',
+    })),
+    ...Array.from({ length: 5 }, (_, index) => ({
+      id: `fu-${index}`,
+      name: `Zz flagged undated ${index}`,
+      dueDate: null,
+    })),
+  ];
+
+  const text = await buildTaskHealthScanPrompt({
+    countTasks: (async (options: { taskStatus?: string[] }) => ({
+      total: options.taskStatus?.includes('Blocked') ? 900 : 3,
+      byStatus: {},
+    })) as never,
+    fetchTasks: (async (
+      options: { inInbox?: boolean; flagged?: boolean },
+      limit = 1000,
+    ) => {
+      // Honour the requested limit, as filter_tasks does.
+      if (options.inInbox === false) return activeOutsideInbox.slice(0, limit);
+      if (options.flagged) return flagged.slice(0, limit);
+      return [];
+    }) as never,
+  });
+
+  assert.match(text, /\*\*No project\*\*: 7 non-inbox tasks/);
+  assert.match(text, /\*\*Flagged but undated\*\*: 5 flagged tasks/);
+  assert.match(text, /total active tasks \(the denominator for every percentage\): 900\./);
 });
