@@ -238,3 +238,30 @@ test('batch removal restores a covered task when the batch rolls back', () => {
   assert.deepEqual(flattenedTasks, [child, second]);
   assert.deepEqual(flattenedProjects, [alpha]);
 });
+
+// Regression: the coverage preflight recomputed every other item's subtree for
+// each requested task, re-reading large projects through the OmniJS bridge.
+test('batch removal reads a project subtree a fixed number of times, however many tasks are requested', () => {
+  const subtreeReadsFor = (looseCount: number) => {
+    const inside = task('inside');
+    const big = project('big', [inside]);
+    let reads = 0;
+    const backing = big.flattenedTasks;
+    Object.defineProperty(big, 'flattenedTasks', {
+      get() {
+        reads += 1;
+        return backing;
+      },
+    });
+    const loose = Array.from({ length: looseCount }, (_, index) => task(`t${index}`));
+    const { result } = runBatch(
+      [{ id: 'big', itemType: 'project' }, ...loose.map((t) => ({ id: t.id.primaryKey, itemType: 'task' as const }))],
+      [inside, ...loose],
+      [big],
+    );
+    assert.equal(result.success, true, result.error);
+    return reads;
+  };
+
+  assert.equal(subtreeReadsFor(20), subtreeReadsFor(1));
+});

@@ -129,9 +129,13 @@
     // that ancestor's cascade. Deleting it separately would act on a stale
     // handle after the ancestor is gone, so delete only the ancestor and rely on
     // verification to confirm every requested id disappeared.
+    // Walk each item's subtree once. Recomputing it inside the lookup re-read
+    // every other item's subtree through the OmniJS bridge for each task.
+    const hasTaskPlan = plans.some((plan) => plan.itemType === "task");
+    const cascades = new Map(hasTaskPlan ? plans.map((plan) => [plan, cascadeIds(plan)]) : []);
     for (const plan of plans) {
       if (plan.itemType !== "task") continue;
-      const ancestor = plans.find((other) => other !== plan && cascadeIds(other).has(plan.id));
+      const ancestor = plans.find((other) => other !== plan && cascades.get(other).has(plan.id));
       if (ancestor) plan.coveredBy = ancestor;
     }
 
