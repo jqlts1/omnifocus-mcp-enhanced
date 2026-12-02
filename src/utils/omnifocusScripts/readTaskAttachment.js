@@ -59,10 +59,13 @@
       const generatedId = `embedded-${index + 1}`;
       const generatedName = name || `attachment-${index + 1}`;
 
-      if (
-        (attachmentId && generatedId === attachmentId) ||
-        (attachmentName && generatedName === attachmentName)
-      ) {
+      // An id is the sole selector when given, matching selectTaskAttachment;
+      // a name lookup is trimmed and case-insensitive, also matching it.
+      const matches = attachmentId
+        ? generatedId === attachmentId
+        : generatedName.trim().toLowerCase() === attachmentName.trim().toLowerCase();
+
+      if (matches) {
         targetWrapper = wrapper;
         resolvedAttachmentId = generatedId;
         resolvedAttachmentName = generatedName;

@@ -99,11 +99,28 @@ async function readLinkedAttachment(attachment: TaskAttachmentInfo): Promise<Rea
   };
 }
 
+/**
+ * Arguments for the embedded reader. The task and attachment are already
+ * resolved here, so the script receives only their canonical ids: re-running
+ * the caller's selectors in OmniJS (case-sensitive names, different precedence)
+ * could pick a different attachment and return its bytes with this one's
+ * metadata.
+ */
+export function embeddedAttachmentScriptArgs(
+  taskId: string,
+  attachment: TaskAttachmentInfo
+): { taskId: string; attachmentId: string } {
+  return { taskId, attachmentId: attachment.id };
+}
+
 async function readEmbeddedAttachment(
-  attachment: TaskAttachmentInfo,
-  params: ReadTaskAttachmentParams
+  taskId: string,
+  attachment: TaskAttachmentInfo
 ): Promise<ReadTaskAttachmentResult> {
-  const scriptResult = await executeOmniFocusScript('@readTaskAttachment.js', params) as EmbeddedAttachmentScriptResult;
+  const scriptResult = await executeOmniFocusScript(
+    '@readTaskAttachment.js',
+    embeddedAttachmentScriptArgs(taskId, attachment)
+  ) as EmbeddedAttachmentScriptResult;
 
   if (!scriptResult.success || !scriptResult.content?.base64) {
     return {
@@ -160,5 +177,5 @@ export async function readTaskAttachment(
     return readLinkedAttachment(attachment);
   }
 
-  return readEmbeddedAttachment(attachment, params);
+  return readEmbeddedAttachment(taskResult.task.id, attachment);
 }
