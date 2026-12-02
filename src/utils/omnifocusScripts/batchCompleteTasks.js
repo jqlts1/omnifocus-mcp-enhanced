@@ -229,9 +229,22 @@
           unconfirmed.push(`${step.taskId}: no longer exists`);
           continue;
         }
-        if (completionSnapshot(current).completed !== step.before.completed) {
+        const restoredState = completionSnapshot(current);
+        if (restoredState.completed !== step.before.completed) {
           unconfirmed.push(`${step.taskId}: completion state not restored`);
           continue;
+        }
+        // A task that was completed before the batch must also keep its
+        // original completion date, not the time of the rollback.
+        if (step.before.completed && step.before.completionDate) {
+          const expected = new Date(step.before.completionDate).getTime();
+          const actual = restoredState.completionDate
+            ? new Date(restoredState.completionDate).getTime()
+            : null;
+          if (actual === null || Math.abs(actual - expected) > 1000) {
+            unconfirmed.push(`${step.taskId}: completion date not restored`);
+            continue;
+          }
         }
         if (step.schedule && !sameSchedule(scheduleSnapshot(current), step.schedule)) {
           unconfirmed.push(`${step.taskId}: schedule not restored`);

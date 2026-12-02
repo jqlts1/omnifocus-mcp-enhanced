@@ -327,3 +327,20 @@ test('batch complete script rejects missing task ID before writing', () => {
   assert.equal(run.result.code, 'INVALID_COMPLETION');
   assert.match(run.result.error, /not found/);
 });
+
+// Regression: reopening a completed task and rolling back accepted any
+// completed state, even when the restored completion date differed.
+test('batch complete script reports an unconfirmed restore when the completion date changes', () => {
+  const run = runScript(
+    [
+      { taskId: 'task-2', action: 'incomplete' },
+      { taskId: 'task-1', action: 'complete' },
+    ],
+    // task-1 fails, so task-2 is re-completed; corruptDate stores a different date.
+    { failOn: 'task-1', corruptDate: 'task-2' },
+  );
+
+  assert.equal(run.result.code, 'COMPLETION_RESTORE_UNCONFIRMED');
+  assert.equal(run.result.restored, false);
+  assert.match(run.result.error, /task-2: completion date not restored/);
+});
