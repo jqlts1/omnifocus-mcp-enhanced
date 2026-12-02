@@ -380,6 +380,9 @@
 
     let boundaryValue = continuation ? continuation.lastValue : null;
     let boundaryId = continuation ? continuation.lastId : null;
+    // Set when a truncated boundary could not be recovered: every value that
+    // starts with this prefix is kept, whatever the sort direction.
+    let fallbackPrefix = null;
     if (continuation && continuation.lastValueTruncated === true) {
       // A long sort value was cut to keep the cursor bounded. Recover the exact
       // value from the boundary task when it is unchanged.
@@ -394,20 +397,32 @@
       ) {
         boundaryValue = current;
       } else {
-        // The boundary task changed or is gone. Widen the boundary to the
-        // prefix so the next page may repeat a task but never skips one.
-        boundaryValue = sortOrder === "desc" ? prefix + "\uffff" : prefix;
-        boundaryId = sortOrder === "desc" ? "\uffff" : "";
+        // The boundary task changed or is gone, so the exact boundary is
+        // unknown beyond the prefix. Keep every value that starts with the
+        // prefix plus everything that sorts after the whole prefix range, so the
+        // next page may repeat tasks but never skips one. A single upper bound
+        // such as prefix + U+FFFF would still miss longer names that start with
+        // it in descending order.
+        fallbackPrefix = prefix;
+        boundaryValue = prefix;
+        boundaryId = "";
       }
     }
 
+    function isAfterBoundary(task) {
+      const value = normalizeSortValue(task);
+      if (
+        fallbackPrefix !== null &&
+        typeof value === "string" &&
+        value.slice(0, fallbackPrefix.length) === fallbackPrefix
+      ) {
+        return true;
+      }
+      return compareTuple(value, String(task.id.primaryKey), boundaryValue, boundaryId) > 0;
+    }
+
     const remainingTasks = continuation
-      ? paginatedTasks.filter((task) => compareTuple(
-          normalizeSortValue(task),
-          String(task.id.primaryKey),
-          boundaryValue,
-          boundaryId,
-        ) > 0)
+      ? paginatedTasks.filter(isAfterBoundary)
       : paginatedTasks.slice();
     remainingTasks.sort(compareTasks);
 

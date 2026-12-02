@@ -579,3 +579,32 @@ test('filterTasks OmniJS widens a truncated boundary when the boundary task chan
   // Never skips: every task at or after the prefix comes back.
   assert.deepEqual(result.tasks.map((item: any) => item.id), ['b', 'c']);
 });
+
+// Regression: the descending fallback used prefix + U+FFFF as its upper bound,
+// so a name that extends past that bound sorted above it and was skipped.
+test('filterTasks OmniJS descending fallback keeps every name that starts with the prefix', () => {
+  const prefix = 'long '.repeat(20);
+  const tasks = [
+    task('edge', { name: `${prefix}\uffffzz` }),
+    task('mid', { name: `${prefix}m` }),
+    task('below', { name: 'aaa' }),
+    task('above', { name: 'zzz' }),
+  ];
+  const result = runFilter(tasks, {
+    sortBy: 'name',
+    sortOrder: 'desc',
+    continuation: {
+      sortBy: 'name',
+      sortOrder: 'desc',
+      lastValue: prefix,
+      lastId: 'gone',
+      lastValueTruncated: true,
+      lastValueLength: prefix.length + 50,
+      lastValueHash: '00000000',
+    },
+  }, NOW);
+  const ids = result.tasks.map((item: any) => item.id);
+  // Values above the whole prefix range were already returned before the
+  // boundary; everything in the prefix range or below it must come back.
+  assert.deepEqual(ids, ['edge', 'mid', 'below']);
+});
