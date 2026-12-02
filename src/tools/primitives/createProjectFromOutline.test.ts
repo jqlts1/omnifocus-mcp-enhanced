@@ -129,6 +129,13 @@ function runOutline(outline: ProjectOutline, options: RunOptions = {}) {
             (current) => current.parent !== assignedTag.parent,
           );
         }
+        // OmniFocus ignores adding a tag the item already carries.
+        if (
+          this.tags.some(
+            (current) => current.id.primaryKey === assignedTag.id.primaryKey,
+          )
+        )
+          return;
         this.tags.push(assignedTag);
       },
     };
@@ -536,6 +543,27 @@ test('project outline rolls back when the applied repetition disagrees', () => {
   assert.equal(run.result.code, 'VERIFICATION_FAILED_ROLLED_BACK');
   assert.match(run.result.error, /repetition\.ruleString/);
   assert.equal(run.flattenedProjects.length, 0);
+});
+
+// Regression: a child that explicitly requested a tag it already inherited was
+// expected to carry that tag twice, so a correct write failed verification and
+// rolled back the whole outline.
+test('project outline accepts a child that repeats an inherited tag', () => {
+  const run = runOutline(
+    {
+      name: 'Project',
+      tagIds: ['tag-1'],
+      tasks: [{ name: 'Child', tagIds: ['tag-1', 'tag-2'] }],
+    },
+    { tags: [tag('tag-1'), tag('tag-2')] },
+  );
+
+  assert.equal(run.result.success, true, run.result.error);
+  const child = run.flattenedTasks.find((item) => item.name === 'Child');
+  assert.deepEqual(
+    child?.tags.map((item) => item.id.primaryKey),
+    ['tag-1', 'tag-2'],
+  );
 });
 
 /** Run `fn` with the process time zone forced, so date assertions do not depend on the machine. */

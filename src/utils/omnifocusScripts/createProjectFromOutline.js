@@ -184,6 +184,10 @@
           }
         }
       }
+      // A task carries each tag once, so a tag requested again (for example an
+      // inherited tag the child also lists) must not be expected twice.
+      const already = selected.indexOf(tagId);
+      if (already >= 0) selected.splice(already, 1);
       selected.push(tagId);
     }
     return selected;
