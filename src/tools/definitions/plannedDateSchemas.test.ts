@@ -45,7 +45,7 @@ test('batch_add_items schema preserves plannedDate for task and project', () => 
 });
 
 test('batch_add_items schema documents subtask project inheritance', () => {
-  const itemSchema = (batchAddItemsSchema.shape.items as any)._def.type;
+  const itemSchema = (batchAddItemsSchema.shape.items as any).element;
   const projectNameDescription = itemSchema.shape.projectName.description;
   const parentTaskNameDescription = itemSchema.shape.parentTaskName.description;
 

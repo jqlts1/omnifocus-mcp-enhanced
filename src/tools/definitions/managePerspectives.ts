@@ -166,7 +166,7 @@ const leafSchema = z.union([
     .object({
       type: z.literal('raw'),
       native: z
-        .record(z.unknown())
+        .record(z.string(), z.unknown())
         .describe(
           'A rule this tool does not model, preserved verbatim from a previous read. Do not invent these.',
         ),
