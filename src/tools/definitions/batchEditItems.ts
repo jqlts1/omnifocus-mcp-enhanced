@@ -9,7 +9,7 @@ import type { ToolHandlerExtra } from './toolHandler.js';
 const SHIFT_DESCRIPTION =
   'Signed offset applied to the current value: [+-]<integer><d|w|m>, e.g. "+1w", "-3d", "+2m". Month shifts clamp to the target month end (31 Jan +1m lands in February). Fails if the item has no value in that field.';
 
-const tagArray = z.array(z.string().min(1));
+const tagArray = z.array(z.string().min(1)).max(100);
 
 const itemSchema = z
   .object({

@@ -33,6 +33,7 @@ export const schema = z.object({
     .describe('Estimated time to complete the project, in minutes'),
   tags: z
     .array(z.string())
+    .max(100)
     .optional()
     .describe('Tags to assign to the project'),
   exclusiveTags: z

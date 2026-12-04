@@ -102,3 +102,67 @@ test('the input cap admits a maximal create_project_from_outline request', async
     await client.close();
   }
 });
+
+// Every unbounded list a valid request could grow is now bounded, so the cap
+// provably admits every valid request: tag-name lists hold at most 100 names
+// and batch_add_items at most 100 items (the documented batch size).
+test('tag-name lists and batch_add_items are bounded in the published schemas', async () => {
+  const client = await connectedClient();
+  try {
+    const { tools } = await client.listTools();
+    const schemaOf = (name: string) => tools.find((tool) => tool.name === name)!.inputSchema as any;
+    const bounded: Array<[string, (schema: any) => any]> = [
+      ['add_omnifocus_task.tags', (s) => s.properties.tags],
+      ['add_project.tags', (s) => s.properties.tags],
+      ['edit_item.addTags', (s) => s.properties.addTags],
+      ['edit_item.removeTags', (s) => s.properties.removeTags],
+      ['edit_item.replaceTags', (s) => s.properties.replaceTags],
+      ['batch_add_items.items', (s) => s.properties.items],
+      ['batch_add_items.items[].tags', (s) => s.properties.items.items.properties.tags],
+      ['batch_edit_items.items[].addTags', (s) => s.properties.items.items.properties.addTags],
+      ['batch_edit_items.items[].removeTags', (s) => s.properties.items.items.properties.removeTags],
+      ['batch_edit_items.items[].replaceTags', (s) => s.properties.items.items.properties.replaceTags],
+    ];
+    for (const [label, pick] of bounded) {
+      const tool = label.split('.')[0];
+      assert.equal(pick(schemaOf(tool))?.maxItems, 100, label);
+    }
+  } finally {
+    await client.close();
+  }
+});
+
+test('a maximal batch_edit_items request passes the cap and reaches validation', async () => {
+  const item = (index: number) => ({
+    taskId: `task-${index}`,
+    name: `Task ${index}`,
+    note: 'n',
+    dueDate: '2026-12-31',
+    deferDate: '2026-12-01',
+    plannedDate: '2026-12-15',
+    flagged: true,
+    estimatedMinutes: 30,
+    addTags: Array.from({ length: 100 }, (_, tag) => `add-${tag}`),
+    removeTags: Array.from({ length: 100 }, (_, tag) => `remove-${tag}`),
+  });
+  // The unknown argument makes validation reject the call, so the handler never runs.
+  const args = { items: Array.from({ length: 100 }, (_, index) => item(index)), __rejectBeforeHandler: true };
+  const elements = elementCount(args);
+  assert.ok(elements > 20_000 && elements < MAX_TOOL_INPUT_ELEMENTS, `batch edit has ${elements} elements`);
+
+  const client = await connectedClient();
+  try {
+    let message = '';
+    try {
+      const result = await client.callTool({ name: 'batch_edit_items', arguments: args });
+      assert.equal(result.isError, true);
+      message = String((result.content as Array<{ text?: string }>)[0]?.text ?? '');
+    } catch (error) {
+      message = String((error as Error).message);
+    }
+    assert.doesNotMatch(message, /maximum of \d+ elements/);
+    assert.match(message, /Unrecognized key/);
+  } finally {
+    await client.close();
+  }
+});

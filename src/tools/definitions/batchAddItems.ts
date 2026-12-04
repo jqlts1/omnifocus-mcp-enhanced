@@ -43,6 +43,7 @@ export const schema = z.object({
           .describe('Estimated time to complete the item, in minutes'),
         tags: z
           .array(z.string())
+          .max(100)
           .optional()
           .describe('Tags to assign to the item'),
 
@@ -81,7 +82,8 @@ export const schema = z.object({
           ),
       }),
     )
-    .describe('Array of items (tasks or projects) to add'),
+    .max(100)
+    .describe('Array of items (tasks or projects) to add, at most 100'),
 });
 
 /**
