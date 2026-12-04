@@ -29,7 +29,7 @@
     "benchmark:smoke": "npm run build && node scripts/benchmark-smoke.mjs"
   },
   "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.30.0",
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "zod": "^4.6.7"
   },
   "overrides": {
