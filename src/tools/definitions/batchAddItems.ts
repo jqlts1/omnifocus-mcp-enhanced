@@ -8,7 +8,10 @@ import type { ToolHandlerExtra } from './toolHandler.js';
 export const schema = z.object({
   items: z
     .array(
-      z.object({
+      // Strict, like every other tool input object: zod 4 publishes a default
+      // (strip) object without additionalProperties: false, so a misspelled
+      // item field would otherwise be dropped instead of rejected.
+      z.strictObject({
         type: z
           .enum(['task', 'project'])
           .describe("Type of item to add ('task' or 'project')"),
