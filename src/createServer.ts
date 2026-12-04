@@ -11,14 +11,15 @@ import { registerTools } from './tools/registerTools.js';
  * refused up front instead of producing one validation issue per element: zod
  * only checks an array's length early when the schema declares a maximum.
  *
- * Each validation issue costs about 0.5 KB of heap, so a malformed payload at
- * the cap costs roughly 130 MB and a tenth of a second before it is rejected.
- * Valid requests stay well inside it: a full create_project_from_outline call
- * is about 23,000 elements, a full batch_edit_items call about 21,000, and a
- * saved perspective's rule document, whose reference lists have no bound, can
- * carry tens of thousands of references and still be sent back unchanged.
+ * Measured with zod 4.6.7, the worst malformed payload at the cap is a rule
+ * document for manage_perspectives (two issues per node), at roughly 200 MB of
+ * heap and a fifth of a second before it is rejected; a simple malformed array
+ * costs about 60 MB. Valid requests stay well inside it: a full
+ * create_project_from_outline call is about 23,000 elements, a full
+ * batch_edit_items call about 21,000, and a saved perspective's rule document,
+ * whose reference lists have no bound, fits with about 33,000 references.
  */
-export const MAX_TOOL_INPUT_ELEMENTS = 250_000;
+export const MAX_TOOL_INPUT_ELEMENTS = 100_000;
 
 export function createServer(): McpServer {
   const server = new McpServer(
