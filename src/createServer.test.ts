@@ -166,3 +166,34 @@ test('a maximal batch_edit_items request passes the cap and reaches validation',
     await client.close();
   }
 });
+
+// A saved perspective's reference lists have no bound, so manage_perspectives
+// get can return a large rule document that update must accept back unchanged.
+// The unknown argument makes validation reject the call before any write.
+test('the input cap admits a large saved perspective sent back to update', async () => {
+  const refs = Array.from({ length: 17_000 }, (_, index) => ({ id: `tag-${index}`, name: `Tag ${index}` }));
+  const args = {
+    action: 'update',
+    name: 'Large perspective',
+    rules: { match: 'any', rules: [{ type: 'tagged-any', refs }] },
+    __rejectBeforeHandler: true,
+  };
+  const elements = elementCount(args);
+  assert.ok(elements > 50_000 && elements < MAX_TOOL_INPUT_ELEMENTS, `perspective update has ${elements} elements`);
+
+  const client = await connectedClient();
+  try {
+    let message = '';
+    try {
+      const result = await client.callTool({ name: 'manage_perspectives', arguments: args });
+      assert.equal(result.isError, true);
+      message = String((result.content as Array<{ text?: string }>)[0]?.text ?? '');
+    } catch (error) {
+      message = String((error as Error).message);
+    }
+    assert.doesNotMatch(message, /maximum of \d+ elements/);
+    assert.match(message, /Unrecognized key/);
+  } finally {
+    await client.close();
+  }
+});
