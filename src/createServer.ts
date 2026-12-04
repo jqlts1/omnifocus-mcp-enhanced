@@ -10,10 +10,12 @@ import { registerTools } from './tools/registerTools.js';
  * may carry. The SDK enforces it before validation, so an oversized payload is
  * refused up front instead of producing one validation issue per element: zod
  * only checks an array's length early when the schema declares a maximum. The
- * largest documented request (100 batch items with their fields and tags) is
- * a few thousand elements.
+ * largest valid request is a full create_project_from_outline call: 200 task
+ * nodes, each with every field, a repetition rule and 100 tag IDs, which is
+ * about 24,000 elements. The cap leaves room above that while keeping a
+ * malicious payload far below the size that exhausts memory.
  */
-export const MAX_TOOL_INPUT_ELEMENTS = 10_000;
+export const MAX_TOOL_INPUT_ELEMENTS = 50_000;
 
 export function createServer(): McpServer {
   const server = new McpServer(
