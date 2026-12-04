@@ -85,7 +85,10 @@ const enabledField = z
     'False keeps the rule stored but switched off, matching the OmniFocus UI toggle. Defaults to true.',
   );
 
-const leafSchema = z.union([
+// Discriminated on type, so a malformed rule is checked against the one variant
+// its type names (or reported once as an unknown type) instead of every variant:
+// a plain union keeps each variant's errors, about 31 issues per bad rule.
+const leafSchema = z.discriminatedUnion('type', [
   z.object({ type: z.enum(FLAG_TYPES), enabled: enabledField }).strict(),
   z
     .object({
@@ -179,11 +182,20 @@ type RuleNodeInput =
   | z.infer<typeof leafSchema>
   | { match: 'all' | 'any' | 'none'; rules: RuleNodeInput[]; enabled?: boolean };
 
+// A group has no type. Declaring its type absent lets one discriminated union
+// pick a node's variant from `type` alone, so a malformed node costs one or two
+// validation issues rather than one set per variant. That bounds the work a
+// large malformed rule document can cause within the server's input cap.
+const absentType = z.undefined();
+// zod 4 cannot express undefined in JSON Schema; publish it as "must be absent".
+(absentType._zod as { toJSONSchema?: () => object }).toJSONSchema = () => ({ not: {} });
+
 const ruleNodeSchema: z.ZodType<RuleNodeInput> = z.lazy(() =>
-  z.union([
-    leafSchema,
+  z.discriminatedUnion('type', [
+    ...leafSchema.options,
     z
       .object({
+        type: absentType.optional(),
         match: z.enum(['all', 'any', 'none']),
         rules: z.array(ruleNodeSchema).min(1),
         enabled: enabledField,
