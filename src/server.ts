@@ -1,24 +1,10 @@
 #!/usr/bin/env node
 
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
-import { getPackageVersion } from './version.js';
-
-import { registerPrompts } from './context/prompts.js';
-import { registerResources } from './context/resources.js';
-import { registerTools } from './tools/registerTools.js';
+import { createServer } from './createServer.js';
 
 // Create an MCP server
-const server = new McpServer({
-  name: 'OmniFocus MCP',
-  version: getPackageVersion(),
-});
-
-registerTools(server);
-
-// Register prompts (guided review workflows) and resources (live snapshots)
-registerPrompts(server);
-registerResources(server);
+const server = createServer();
 
 // Start the MCP server
 const transport = new StdioServerTransport();
