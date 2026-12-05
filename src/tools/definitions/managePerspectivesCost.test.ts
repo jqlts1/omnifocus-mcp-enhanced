@@ -3,6 +3,7 @@ import test from 'node:test';
 import { z } from 'zod';
 
 import { inputShape } from './managePerspectives.js';
+import { validateRuleDocument } from '../primitives/perspectiveRuleDsl.js';
 
 const schema = z.strictObject(inputShape);
 
@@ -47,4 +48,46 @@ test('manage_perspectives publishes a group type as absent in JSON Schema', () =
   const json = JSON.stringify(z.toJSONSchema(schema, { io: 'input', target: 'draft-7' }));
   assert.match(json, /"type":\{"not":\{\}\}/);
   assert.match(json, /"tagged-any"/);
+});
+
+/** A rule tree `depth` groups deep with `leaves` copies of `leaf` at the bottom. */
+function nested(depth: number, leaves: number, leaf: object): object {
+  let node: object = { match: 'any', rules: Array.from({ length: leaves }, () => leaf) };
+  for (let level = 1; level < depth; level += 1) node = { match: 'any', rules: [node] };
+  return node;
+}
+
+// A recursive schema walked as deep as the input went: every issue repeated its
+// full path (a 100-level tree with 1,000 bad leaves cost about 200 MB) and
+// past about 1,000 levels validation overflowed the stack. The schema now stops
+// at MAX_RULE_DEPTH, the limit validateRuleDocument already enforces.
+test('manage_perspectives stops validating at the rule depth limit', () => {
+  const deep = schema.safeParse({
+    action: 'update',
+    name: 'x',
+    rules: { match: 'any', rules: [nested(1_000, 5_000, { type: 'bogus' })] },
+  });
+  assert.equal(deep.success, false);
+  assert.ok(deep.error!.issues.length <= 2, `${deep.error!.issues.length} issues`);
+  assert.ok(deep.error!.issues.every((issue) => issue.path.length <= 2 * 12), 'paths stay short');
+
+  const leaf = { type: 'search', terms: ['x'] };
+  // Groups at depths 1-9 hold a leaf at depth 10: allowed, as in validateRuleDocument.
+  const atLimit = schema.safeParse({ action: 'update', name: 'x', rules: { match: 'any', rules: [nested(9, 1, leaf)] } });
+  assert.equal(atLimit.success, true, JSON.stringify(atLimit.error?.issues));
+  // A group at depth 10 is rejected.
+  const tooDeep = schema.safeParse({ action: 'update', name: 'x', rules: { match: 'any', rules: [nested(10, 1, leaf)] } });
+  assert.equal(tooDeep.success, false);
+
+  // The handler's own validator draws the line in the same place.
+  assert.deepEqual(validateRuleDocument({ match: 'any', rules: [nested(9, 1, leaf)] }), []);
+  assert.ok(validateRuleDocument({ match: 'any', rules: [nested(10, 1, leaf)] }).some((error) => /nesting exceeds/.test(error)));
+});
+
+// Each depth level refers to the leaf variants through shared definitions
+// instead of repeating all ten, which kept the published schema at ~15 KB
+// rather than ~61 KB. Tool schemas are sent to the model with every request.
+test('manage_perspectives publishes a compact depth-limited schema', () => {
+  const json = JSON.stringify(z.toJSONSchema(schema, { io: 'input', target: 'draft-7' }));
+  assert.ok(json.length < 20_000, `published schema is ${json.length} bytes`);
 });

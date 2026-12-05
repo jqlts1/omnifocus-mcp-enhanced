@@ -5,6 +5,7 @@ import {
   updatePerspective,
 } from '../primitives/managePerspectives.js';
 import {
+  MAX_RULE_DEPTH,
   type PerspectiveRuleDocument,
   describeRuleDocument,
 } from '../primitives/perspectiveRuleDsl.js';
@@ -190,26 +191,45 @@ const absentType = z.undefined();
 // zod 4 cannot express undefined in JSON Schema; publish it as "must be absent".
 (absentType._zod as { toJSONSchema?: () => object }).toJSONSchema = () => ({ not: {} });
 
-const ruleNodeSchema: z.ZodType<RuleNodeInput> = z.lazy(() =>
-  z.discriminatedUnion('type', [
-    ...leafSchema.options,
+/**
+ * The rule node accepted at a given nesting depth (top-level rules are depth 1).
+ * Built level by level instead of recursively, so validation never walks deeper
+ * than MAX_RULE_DEPTH: groups are allowed above it and only leaves at it, the
+ * same limit validateRuleDocument enforces. A recursive schema let a deep
+ * malformed tree repeat its full path in every issue (a 100-level tree with
+ * 1,000 bad leaves cost about 200 MB) and overflow the stack past ~1,000 levels.
+ */
+// Each leaf variant carries a registry id, so the JSON Schema conversion
+// publishes it once as a shared definition and every depth level refers to it,
+// instead of repeating all ten variants at every level.
+const leafOptions = leafSchema.options.map((option, index) =>
+  option.meta({ id: `PerspectiveRuleLeaf${index + 1}` }),
+) as unknown as typeof leafSchema.options;
+const depthLimitedLeaf = z.discriminatedUnion('type', leafOptions);
+
+function ruleNodeAt(depth: number): z.ZodType<RuleNodeInput> {
+  if (depth >= MAX_RULE_DEPTH) {
+    return depthLimitedLeaf as z.ZodType<RuleNodeInput>;
+  }
+  return z.discriminatedUnion('type', [
+    ...leafOptions,
     z
       .object({
         type: absentType.optional(),
         match: z.enum(['all', 'any', 'none']),
-        rules: z.array(ruleNodeSchema).min(1),
+        rules: z.array(ruleNodeAt(depth + 1)).min(1),
         enabled: enabledField,
       })
       .strict(),
-  ]),
-);
+  ]) as z.ZodType<RuleNodeInput>;
+}
 
 const ruleDocumentSchema = z
   .object({
     match: z
       .enum(['all', 'any', 'none'])
       .describe('How the top-level rules combine.'),
-    rules: z.array(ruleNodeSchema),
+    rules: z.array(ruleNodeAt(1)),
   })
   .strict();
 
