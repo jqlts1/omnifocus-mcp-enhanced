@@ -78,7 +78,9 @@ test('the input cap admits a maximal create_project_from_outline request', async
   });
   const args = {
     project: {
-      name: 'Large outline',
+      // The tool has no dryRun, so an empty name also fails validation and
+      // keeps this from writing even if strict validation ever regressed.
+      name: '',
       tasks: Array.from({ length: 200 }, (_, index) => node(index)),
     },
     __rejectBeforeHandler: true,
@@ -103,9 +105,10 @@ test('the input cap admits a maximal create_project_from_outline request', async
   }
 });
 
-// Every unbounded list a valid request could grow is now bounded, so the cap
-// provably admits every valid request: tag-name lists hold at most 100 names
-// and batch_add_items at most 100 items (the documented batch size).
+// The mutation tools' lists are bounded, so the cap admits every valid
+// request to them: tag-name lists hold at most 100 names and batch_add_items
+// at most 100 items (the documented batch size). Read filters such as
+// tagFilter stay unbounded, and the global cap still applies to them.
 test('tag-name lists and batch_add_items are bounded in the published schemas', async () => {
   const client = await connectedClient();
   try {
@@ -146,7 +149,9 @@ test('a maximal batch_edit_items request passes the cap and reaches validation',
     removeTags: Array.from({ length: 100 }, (_, tag) => `remove-${tag}`),
   });
   // The unknown argument makes validation reject the call, so the handler never runs.
-  const args = { items: Array.from({ length: 100 }, (_, index) => item(index)), __rejectBeforeHandler: true };
+  // dryRun and the unknown key each keep this from writing, even if strict
+  // validation ever regressed.
+  const args = { items: Array.from({ length: 100 }, (_, index) => item(index)), dryRun: true, __rejectBeforeHandler: true };
   const elements = elementCount(args);
   assert.ok(elements > 20_000 && elements < MAX_TOOL_INPUT_ELEMENTS, `batch edit has ${elements} elements`);
 
@@ -176,6 +181,9 @@ test('the input cap admits a large saved perspective sent back to update', async
     action: 'update',
     name: 'Large perspective',
     rules: { match: 'any', rules: [{ type: 'tagged-any', refs }] },
+    // dryRun and the unknown key each keep this from writing, even if strict
+    // validation ever regressed.
+    dryRun: true,
     __rejectBeforeHandler: true,
   };
   const elements = elementCount(args);
