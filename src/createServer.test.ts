@@ -3,7 +3,13 @@ import test from 'node:test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 
-import { createServer, MAX_TOOL_INPUT_ELEMENTS } from './createServer.js';
+import {
+  boundToolErrorMessage,
+  createServer,
+  MAX_TOOL_ERROR_CHARS,
+  MAX_TOOL_ERROR_ISSUES,
+  MAX_TOOL_INPUT_ELEMENTS,
+} from './createServer.js';
 
 async function connectedClient(): Promise<Client> {
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
@@ -204,4 +210,44 @@ test('the input cap admits a large saved perspective sent back to update', async
   } finally {
     await client.close();
   }
+});
+
+// The SDK joins every validation issue into one message. 35,000 rules with an
+// unknown type stay under the input cap but produce one issue each, listing
+// every allowed rule type; unbounded, the message passes the client's 10 MiB
+// stdio buffer and the client drops the connection. dryRun keeps it from writing.
+test('createServer bounds a tool error with many validation issues', async () => {
+  const args = {
+    action: 'update',
+    name: 'x',
+    rules: { match: 'any', rules: Array.from({ length: 35_000 }, () => ({ type: 'bogus' })) },
+    dryRun: true,
+  };
+  assert.ok(elementCount(args) < MAX_TOOL_INPUT_ELEMENTS);
+
+  const client = await connectedClient();
+  try {
+    let message = '';
+    try {
+      const result = await client.callTool({ name: 'manage_perspectives', arguments: args });
+      assert.equal(result.isError, true);
+      message = String((result.content as Array<{ text?: string }>)[0]?.text ?? '');
+    } catch (error) {
+      message = String((error as Error).message);
+    }
+    assert.ok(message.length <= MAX_TOOL_ERROR_CHARS + 100, `error is ${message.length} characters`);
+    assert.match(message, /at rules\.rules\[0\]\.type/);
+    assert.match(message, /and \d+ more validation issues/);
+  } finally {
+    await client.close();
+  }
+});
+
+test('boundToolErrorMessage keeps short messages unchanged and caps long ones', () => {
+  assert.equal(boundToolErrorMessage('one issue at a.b'), 'one issue at a.b');
+  const many = Array.from({ length: 1_000 }, (_, index) => `issue ${index}`).join('\n');
+  const bounded = boundToolErrorMessage(many);
+  assert.equal(bounded.split('\n').length, MAX_TOOL_ERROR_ISSUES + 1);
+  assert.match(bounded, /and 980 more validation issues$/);
+  assert.ok(boundToolErrorMessage('x'.repeat(100_000)).length <= MAX_TOOL_ERROR_CHARS + 20);
 });
