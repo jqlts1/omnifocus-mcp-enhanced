@@ -1,4 +1,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { normalizeObjectSchema, safeParseAsync } from '@modelcontextprotocol/sdk/server/zod-compat.js';
+import { ErrorCode, McpError } from '@modelcontextprotocol/sdk/types.js';
+import { boundErrorText, formatValidationIssues } from './toolErrors.js';
 import { getPackageVersion } from './version.js';
 
 import { registerPrompts } from './context/prompts.js';
@@ -21,57 +24,72 @@ import { registerTools } from './tools/registerTools.js';
  */
 export const MAX_TOOL_INPUT_ELEMENTS = 100_000;
 
-/** Validation issues kept in a tool error; the rest are counted, not listed. */
-export const MAX_TOOL_ERROR_ISSUES = 20;
-/** Upper bound on a tool error message, whatever its issues look like. */
-export const MAX_TOOL_ERROR_CHARS = 8_000;
-
-/**
- * Bound a tool error message. The SDK joins every validation issue into one
- * message, and an input under the cap can still yield tens of thousands of
- * issues (each invalid enum value repeats the list of allowed values). A
- * message past the client's stdio buffer (10 MiB by default) makes the client
- * drop the connection instead of showing the error, so keep the first issues
- * and count the rest.
- */
-/** Shorten one long issue line, keeping its trailing ` at <path>`. */
-function shortenIssueLine(line: string): string {
-  if (line.length <= 300) return line;
-  const at = line.lastIndexOf(' at ');
-  if (at > 0 && line.length - at <= 150) {
-    return `${line.slice(0, Math.min(at, 200))}...${line.slice(at)}`;
+/** The SDK's element count: every array element and object member, recursively. */
+function inputElementCount(value: unknown, max: number): number {
+  let count = 0;
+  const stack: unknown[] = [value];
+  while (stack.length > 0) {
+    const node = stack.pop();
+    if (node === null || typeof node !== 'object') continue;
+    const children = Array.isArray(node) ? node : Object.values(node as Record<string, unknown>);
+    for (const child of children) {
+      if (++count > max) return count;
+      if (child !== null && typeof child === 'object') stack.push(child);
+    }
   }
-  return `${line.slice(0, 300)}...`;
+  return count;
 }
 
-export function boundToolErrorMessage(message: string): string {
-  const lines = message.split('\n');
-  const kept = lines.slice(0, MAX_TOOL_ERROR_ISSUES).map(shortenIssueLine);
-  let text = kept.join('\n');
-  if (text.length > MAX_TOOL_ERROR_CHARS) {
-    text = `${text.slice(0, MAX_TOOL_ERROR_CHARS)}\n... (truncated)`;
-  }
-  // Appended after the length cap so the count of omitted issues always shows.
-  if (lines.length > kept.length) {
-    text += `\n... and ${lines.length - kept.length} more validation issues`;
-  }
-  return text;
-}
+type ToolInputValidator = (
+  tool: { inputSchema?: unknown },
+  args: unknown,
+  toolName: string,
+) => Promise<unknown>;
 
 /**
- * Route every tool error result through boundToolErrorMessage. The SDK builds
- * tool error results in McpServer.createToolError, which its type declarations
- * mark private; the createServer tests fail if a future SDK renames it.
+ * Bound every tool error the server returns. The SDK's validateToolInput and
+ * createToolError are marked private in its type declarations, so they are
+ * replaced on this server instance; the createServer tests fail if a future
+ * SDK renames them.
+ *
+ * Input validation is reimplemented with the same element cap and parse, but
+ * the message is built from zod's structured issues by formatValidationIssues
+ * instead of joining every issue: 35,000 bad rules otherwise yield a 15 MB
+ * message. createToolError then caps any remaining error text by length only,
+ * so runtime errors are not relabelled as validation issues.
  */
 function boundToolErrors(server: McpServer): void {
-  const internals = server as unknown as { createToolError?: (message: string) => unknown };
+  const internals = server as unknown as {
+    validateToolInput?: ToolInputValidator;
+    createToolError?: (message: string) => unknown;
+  };
   const sdkCreateToolError = internals.createToolError;
-  if (typeof sdkCreateToolError !== 'function') {
-    console.error('OmniFocus MCP: SDK createToolError not found; tool error messages are not bounded');
+  if (typeof internals.validateToolInput !== 'function' || typeof sdkCreateToolError !== 'function') {
+    console.error('OmniFocus MCP: SDK validation hooks not found; tool error messages are not bounded');
     return;
   }
+
+  internals.validateToolInput = async (tool, args, toolName) => {
+    if (inputElementCount(args, MAX_TOOL_INPUT_ELEMENTS) > MAX_TOOL_INPUT_ELEMENTS) {
+      throw new McpError(
+        ErrorCode.InvalidParams,
+        `Invalid arguments for tool ${toolName}: arguments contain more than the maximum of ${MAX_TOOL_INPUT_ELEMENTS} elements`,
+      );
+    }
+    if (!tool.inputSchema) return undefined;
+    const schema = normalizeObjectSchema(tool.inputSchema as never) ?? tool.inputSchema;
+    const result = await safeParseAsync(schema as never, args);
+    if (!result.success) {
+      throw new McpError(
+        ErrorCode.InvalidParams,
+        `Input validation error: Invalid arguments for tool ${toolName}: ${formatValidationIssues((result.error as { issues: Parameters<typeof formatValidationIssues>[0] }).issues)}`,
+      );
+    }
+    return result.data;
+  };
+
   internals.createToolError = (message: string) =>
-    sdkCreateToolError.call(server, boundToolErrorMessage(String(message)));
+    sdkCreateToolError.call(server, boundErrorText(String(message)));
 }
 
 export function createServer(): McpServer {

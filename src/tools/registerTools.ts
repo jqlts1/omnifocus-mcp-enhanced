@@ -9,6 +9,7 @@ import type {
 } from '@modelcontextprotocol/sdk/server/zod-compat.js';
 import type { ToolAnnotations } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
+import { boundErrorResult } from '../toolErrors.js';
 
 import * as addOmniFocusTaskTool from './definitions/addOmniFocusTask.js';
 import * as addProjectTool from './definitions/addProject.js';
@@ -285,7 +286,10 @@ export function registerTools(server: McpServer): void {
         // register an output schema on some SDK paths.
         ...(tool.outputSchema ? { outputSchema: tool.outputSchema } : {}),
       },
-      tool.handler,
+      // A handler's own isError result bypasses the SDK's error path, so bound
+      // its text here; an oversized error would make the client disconnect.
+      (async (...args: Parameters<ToolCallback<AnySchema>>) =>
+        boundErrorResult(await (tool.handler as (...a: unknown[]) => unknown)(...args))) as ToolCallback<AnySchema>,
     );
   }
 }

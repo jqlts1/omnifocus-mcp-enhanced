@@ -3,13 +3,9 @@ import test from 'node:test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 
-import {
-  boundToolErrorMessage,
-  createServer,
-  MAX_TOOL_ERROR_CHARS,
-  MAX_TOOL_ERROR_ISSUES,
-  MAX_TOOL_INPUT_ELEMENTS,
-} from './createServer.js';
+import { createServer, MAX_TOOL_INPUT_ELEMENTS } from './createServer.js';
+import { DEAD_RULE_KEYS } from './tools/primitives/perspectiveRuleDsl.js';
+import { MAX_TOOL_ERROR_CHARS } from './toolErrors.js';
 
 async function connectedClient(): Promise<Client> {
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
@@ -243,11 +239,54 @@ test('createServer bounds a tool error with many validation issues', async () =>
   }
 });
 
-test('boundToolErrorMessage keeps short messages unchanged and caps long ones', () => {
-  assert.equal(boundToolErrorMessage('one issue at a.b'), 'one issue at a.b');
-  const many = Array.from({ length: 1_000 }, (_, index) => `issue ${index}`).join('\n');
-  const bounded = boundToolErrorMessage(many);
-  assert.equal(bounded.split('\n').length, MAX_TOOL_ERROR_ISSUES + 1);
-  assert.match(bounded, /and 980 more validation issues$/);
-  assert.ok(boundToolErrorMessage('x'.repeat(100_000)).length <= MAX_TOOL_ERROR_CHARS + 20);
+/** The text of a failed tool call, whether the SDK throws or returns isError. */
+async function errorText(client: Client, name: string, args: Record<string, unknown>): Promise<string> {
+  try {
+    const result = await client.callTool({ name, arguments: args });
+    assert.equal(result.isError, true, `${name} must fail`);
+    return String((result.content as Array<{ text?: string }>)[0]?.text ?? '');
+  } catch (error) {
+    return String((error as Error).message);
+  }
+}
+
+// A quoted unknown key keeps its line break. Counting lines let one multi-line
+// key exhaust the issue budget and misreport the omitted count; issues are now
+// counted from zod's structured list and kept on one line each. The invalid
+// type keeps the call from ever creating a task.
+test('a multi-line unknown key counts as one validation issue', async () => {
+  const client = await connectedClient();
+  try {
+    const key = Array.from({ length: 40 }, (_, index) => `line ${index}`).join('\n');
+    const message = await errorText(client, 'batch_add_items', {
+      items: [{ type: 'bogus', name: 'x', [key]: true }],
+    });
+    assert.doesNotMatch(message, /more validation issues/);
+    assert.match(message, /line 0\\nline 1/);
+    assert.match(message, /at items\[0\]/);
+  } finally {
+    await client.close();
+  }
+});
+
+// A handler's own isError result bypassed the SDK's error path. A dry-run update
+// whose raw rules each carry dead native keys passes the schema, and the rule
+// validator then reported every error at once. dryRun keeps it from writing.
+test('a handler error for a large invalid rule document stays bounded', async () => {
+  const native = Object.fromEntries(DEAD_RULE_KEYS.map((key) => [key, true]));
+  const message = await (async () => {
+    const client = await connectedClient();
+    try {
+      return await errorText(client, 'manage_perspectives', {
+        action: 'update',
+        name: 'x',
+        dryRun: true,
+        rules: { match: 'any', rules: Array.from({ length: 5_000 }, () => ({ type: 'raw', native })) },
+      });
+    } finally {
+      await client.close();
+    }
+  })();
+  assert.ok(message.length <= MAX_TOOL_ERROR_CHARS + 100, `error is ${message.length} characters`);
+  assert.match(message, /more rule errors/);
 });
