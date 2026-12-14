@@ -83,6 +83,15 @@ test('manage_perspectives stops validating at the rule depth limit', () => {
     JSON.stringify(tooDeep.error!.issues),
   );
 
+  // An empty group at depth 10 is rejected too, as validateRuleDocument does.
+  const emptyGroupAt10 = schema.safeParse({
+    action: 'update',
+    name: 'x',
+    rules: { match: 'any', rules: [nested(9, 1, { match: 'any', rules: [] })] },
+  });
+  assert.equal(emptyGroupAt10.success, false);
+  assert.ok(emptyGroupAt10.error!.issues.some((issue) => /rule nesting exceeds 10 levels/.test(issue.message)));
+
   // The handler's own validator draws the line in the same place.
   assert.deepEqual(validateRuleDocument({ match: 'any', rules: [nested(9, 1, leaf)] }), []);
   assert.ok(validateRuleDocument({ match: 'any', rules: [nested(10, 1, leaf)] }).some((error) => /nesting exceeds/.test(error)));

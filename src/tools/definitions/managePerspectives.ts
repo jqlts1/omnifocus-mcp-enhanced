@@ -208,16 +208,16 @@ const leafOptions = leafSchema.options.map((option, index) =>
 
 function ruleNodeAt(depth: number): z.ZodType<RuleNodeInput> {
   if (depth >= MAX_RULE_DEPTH) {
-    // A group here exceeds the limit. Its rules must be empty, with the same
-    // message validateRuleDocument gives; the array declares a maximum, so zod
-    // rejects it by length without walking the children.
+    // A group here exceeds the limit, whatever its rules hold. Its rules field
+    // never validates, with the message validateRuleDocument gives, and zod
+    // rejects it without walking the children.
     return z.discriminatedUnion('type', [
       ...leafOptions,
       z
         .object({
           type: absentType.optional(),
           match: z.enum(['all', 'any', 'none']),
-          rules: z.array(z.unknown()).max(0, `rule nesting exceeds ${MAX_RULE_DEPTH} levels`),
+          rules: z.never({ error: `rule nesting exceeds ${MAX_RULE_DEPTH} levels` }),
           enabled: enabledField,
         })
         .strict(),
