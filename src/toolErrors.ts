@@ -53,15 +53,23 @@ export function formatValidationIssues(issues: readonly IssueLike[]): string {
   return text;
 }
 
+/** Characters kept from the end of a capped error. */
+const TAIL_CHARS = 1_500;
+
 /**
- * Cap any error text at MAX_TOOL_ERROR_CHARS. Runtime errors such as an
- * osascript failure keep their lines intact up to the cap and get a neutral
- * suffix, not a validation label.
+ * Cap any error text at MAX_TOOL_ERROR_CHARS, keeping both ends. Handlers put
+ * the explanation first and append what the caller needs to recover (a
+ * residual project or task ID, recovery steps) last, so a long middle such as
+ * a mismatch list is what gets cut. Runtime errors such as an osascript
+ * failure keep their lines intact up to the cap and are not given a
+ * validation label.
  */
 export function boundErrorText(text: string): string {
   const value = String(text);
   if (value.length <= MAX_TOOL_ERROR_CHARS) return value;
-  return `${value.slice(0, MAX_TOOL_ERROR_CHARS)}\n... (${value.length - MAX_TOOL_ERROR_CHARS} more characters)`;
+  const head = value.slice(0, MAX_TOOL_ERROR_CHARS - TAIL_CHARS);
+  const tail = value.slice(value.length - TAIL_CHARS);
+  return `${head}\n... (${value.length - head.length - tail.length} characters omitted) ...\n${tail}`;
 }
 
 /** Apply boundErrorText to every text item of an isError tool result. */

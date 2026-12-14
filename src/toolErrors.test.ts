@@ -28,15 +28,29 @@ test('boundErrorText leaves runtime errors intact under the cap and labels nothi
   assert.equal(boundErrorText(runtime), runtime);
   const long = 'x'.repeat(MAX_TOOL_ERROR_CHARS * 3);
   const bounded = boundErrorText(long);
-  assert.ok(bounded.length <= MAX_TOOL_ERROR_CHARS + 40);
-  assert.match(bounded, /more characters\)$/);
+  assert.ok(bounded.length <= MAX_TOOL_ERROR_CHARS + 60);
+  assert.match(bounded, /characters omitted/);
   assert.doesNotMatch(bounded, /validation/);
 });
 
 test('boundErrorResult bounds only isError text results', () => {
   const big = 'y'.repeat(MAX_TOOL_ERROR_CHARS * 2);
   const error = boundErrorResult({ isError: true, content: [{ type: 'text', text: big }] });
-  assert.ok((error.content[0].text as string).length <= MAX_TOOL_ERROR_CHARS + 40);
+  assert.ok((error.content[0].text as string).length <= MAX_TOOL_ERROR_CHARS + 60);
   const ok = { content: [{ type: 'text', text: big }] };
   assert.equal(boundErrorResult(ok), ok);
+});
+
+// A failed outline with an unconfirmed rollback lists one mismatch per task,
+// then the residual project ID and recovery steps. Cutting only the end lost
+// the ID the caller needs to find and remove the leftover project.
+test('boundErrorText keeps the recovery details at the end of a long error', () => {
+  const mismatches = Array.from({ length: 200 }, (_, index) => `task ${index}: expected flagged, found unflagged`).join('; ');
+  const text = `Failed to create project outline [ROLLBACK_UNCONFIRMED]: Verification failed: ${mismatches}\nResidual project ID: pAbC123\nRecovery: Delete project pAbC123 in OmniFocus before retrying.`;
+  assert.ok(text.length > MAX_TOOL_ERROR_CHARS);
+  const bounded = boundErrorText(text);
+  assert.ok(bounded.length <= MAX_TOOL_ERROR_CHARS + 60);
+  assert.match(bounded, /^Failed to create project outline \[ROLLBACK_UNCONFIRMED\]/);
+  assert.match(bounded, /Residual project ID: pAbC123/);
+  assert.match(bounded, /Recovery: Delete project pAbC123/);
 });
