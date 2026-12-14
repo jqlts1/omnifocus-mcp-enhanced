@@ -75,9 +75,13 @@ test('manage_perspectives stops validating at the rule depth limit', () => {
   // Groups at depths 1-9 hold a leaf at depth 10: allowed, as in validateRuleDocument.
   const atLimit = schema.safeParse({ action: 'update', name: 'x', rules: { match: 'any', rules: [nested(9, 1, leaf)] } });
   assert.equal(atLimit.success, true, JSON.stringify(atLimit.error?.issues));
-  // A group at depth 10 is rejected.
+  // A group at depth 10 is rejected, with a message that names the nesting limit.
   const tooDeep = schema.safeParse({ action: 'update', name: 'x', rules: { match: 'any', rules: [nested(10, 1, leaf)] } });
   assert.equal(tooDeep.success, false);
+  assert.ok(
+    tooDeep.error!.issues.some((issue) => /rule nesting exceeds 10 levels/.test(issue.message)),
+    JSON.stringify(tooDeep.error!.issues),
+  );
 
   // The handler's own validator draws the line in the same place.
   assert.deepEqual(validateRuleDocument({ match: 'any', rules: [nested(9, 1, leaf)] }), []);

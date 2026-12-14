@@ -205,11 +205,23 @@ const absentType = z.undefined();
 const leafOptions = leafSchema.options.map((option, index) =>
   option.meta({ id: `PerspectiveRuleLeaf${index + 1}` }),
 ) as unknown as typeof leafSchema.options;
-const depthLimitedLeaf = z.discriminatedUnion('type', leafOptions);
 
 function ruleNodeAt(depth: number): z.ZodType<RuleNodeInput> {
   if (depth >= MAX_RULE_DEPTH) {
-    return depthLimitedLeaf as z.ZodType<RuleNodeInput>;
+    // A group here exceeds the limit. Its rules must be empty, with the same
+    // message validateRuleDocument gives; the array declares a maximum, so zod
+    // rejects it by length without walking the children.
+    return z.discriminatedUnion('type', [
+      ...leafOptions,
+      z
+        .object({
+          type: absentType.optional(),
+          match: z.enum(['all', 'any', 'none']),
+          rules: z.array(z.unknown()).max(0, `rule nesting exceeds ${MAX_RULE_DEPTH} levels`),
+          enabled: enabledField,
+        })
+        .strict(),
+    ]) as z.ZodType<RuleNodeInput>;
   }
   return z.discriminatedUnion('type', [
     ...leafOptions,
