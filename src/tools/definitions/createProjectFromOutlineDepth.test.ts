@@ -34,3 +34,13 @@ test('create_project_from_outline publishes a compact depth-limited schema', () 
   const json = JSON.stringify(z.toJSONSchema(strict, { io: 'input', target: 'draft-7' }));
   assert.ok(json.length < 10_000, `published schema is ${json.length} bytes`);
 });
+
+// The planner called itself one level deeper even for a task with no
+// children, so an outline with exactly eight levels, which the schema accepts,
+// was rejected as exceeding eight levels before anything was written.
+test('buildProjectOutlinePlan accepts eight task levels and rejects a ninth', async () => {
+  const { buildProjectOutlinePlan } = await import('../primitives/createProjectFromOutline.js');
+  const eight = buildProjectOutlinePlan({ name: 'p', tasks: [chain(8)] } as never);
+  assert.equal(eight.tasks.length, 8);
+  assert.throws(() => buildProjectOutlinePlan({ name: 'p', tasks: [chain(9)] } as never), /exceeds eight task levels/);
+});

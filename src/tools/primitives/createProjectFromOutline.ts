@@ -120,6 +120,9 @@ export function buildProjectOutlinePlan(
     parentPath: string,
     depth: number,
   ): void => {
+    // A task at the eighth level has no children to place; only a level that
+    // actually holds tasks can exceed the limit.
+    if (nodes.length === 0) return;
     if (depth > 8) throw new Error(`${parentPath}: exceeds eight task levels`);
     for (const node of nodes) {
       if (tasks.length >= 200) {
