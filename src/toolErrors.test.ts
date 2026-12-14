@@ -28,7 +28,7 @@ test('boundErrorText leaves runtime errors intact under the cap and labels nothi
   assert.equal(boundErrorText(runtime), runtime);
   const long = 'x'.repeat(MAX_TOOL_ERROR_CHARS * 3);
   const bounded = boundErrorText(long);
-  assert.ok(bounded.length <= MAX_TOOL_ERROR_CHARS + 60);
+  assert.ok(bounded.length <= MAX_TOOL_ERROR_CHARS, `${bounded.length}`);
   assert.match(bounded, /characters omitted/);
   assert.doesNotMatch(bounded, /validation/);
 });
@@ -36,7 +36,7 @@ test('boundErrorText leaves runtime errors intact under the cap and labels nothi
 test('boundErrorResult bounds only isError text results', () => {
   const big = 'y'.repeat(MAX_TOOL_ERROR_CHARS * 2);
   const error = boundErrorResult({ isError: true, content: [{ type: 'text', text: big }] });
-  assert.ok((error.content[0].text as string).length <= MAX_TOOL_ERROR_CHARS + 60);
+  assert.ok((error.content[0].text as string).length <= MAX_TOOL_ERROR_CHARS);
   const ok = { content: [{ type: 'text', text: big }] };
   assert.equal(boundErrorResult(ok), ok);
 });
@@ -49,8 +49,17 @@ test('boundErrorText keeps the recovery details at the end of a long error', () 
   const text = `Failed to create project outline [ROLLBACK_UNCONFIRMED]: Verification failed: ${mismatches}\nResidual project ID: pAbC123\nRecovery: Delete project pAbC123 in OmniFocus before retrying.`;
   assert.ok(text.length > MAX_TOOL_ERROR_CHARS);
   const bounded = boundErrorText(text);
-  assert.ok(bounded.length <= MAX_TOOL_ERROR_CHARS + 60);
+  assert.ok(bounded.length <= MAX_TOOL_ERROR_CHARS);
   assert.match(bounded, /^Failed to create project outline \[ROLLBACK_UNCONFIRMED\]/);
   assert.match(bounded, /Residual project ID: pAbC123/);
   assert.match(bounded, /Recovery: Delete project pAbC123/);
+});
+
+// The kept head and tail used to fill the whole budget before the marker was
+// added, so an error just over the cap came back longer than the cap.
+test('boundErrorText never returns more than MAX_TOOL_ERROR_CHARS', () => {
+  for (const length of [MAX_TOOL_ERROR_CHARS + 1, MAX_TOOL_ERROR_CHARS + 50, MAX_TOOL_ERROR_CHARS * 10, 10_000_000]) {
+    const bounded = boundErrorText('z'.repeat(length));
+    assert.ok(bounded.length <= MAX_TOOL_ERROR_CHARS, `${length} -> ${bounded.length}`);
+  }
 });

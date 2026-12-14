@@ -67,9 +67,13 @@ const TAIL_CHARS = 1_500;
 export function boundErrorText(text: string): string {
   const value = String(text);
   if (value.length <= MAX_TOOL_ERROR_CHARS) return value;
-  const head = value.slice(0, MAX_TOOL_ERROR_CHARS - TAIL_CHARS);
+  // The marker fits inside the budget, so a capped error is never longer
+  // than MAX_TOOL_ERROR_CHARS (a marker is at most ~40 characters).
+  const markerRoom = 64;
   const tail = value.slice(value.length - TAIL_CHARS);
-  return `${head}\n... (${value.length - head.length - tail.length} characters omitted) ...\n${tail}`;
+  const head = value.slice(0, MAX_TOOL_ERROR_CHARS - TAIL_CHARS - markerRoom);
+  const marker = `\n... (${value.length - head.length - tail.length} characters omitted) ...\n`;
+  return `${head}${marker}${tail}`;
 }
 
 /** Apply boundErrorText to every text item of an isError tool result. */
