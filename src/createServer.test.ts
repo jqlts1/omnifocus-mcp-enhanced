@@ -290,3 +290,49 @@ test('a handler error for a large invalid rule document stays bounded', async ()
   assert.ok(message.length <= MAX_TOOL_ERROR_CHARS + 100, `error is ${message.length} characters`);
   assert.match(message, /more rule errors/);
 });
+
+// arguments is optional in tools/call. The SDK validates `args ?? {}`; the
+// bounded replacement first passed undefined, so a call without arguments to a
+// tool whose arguments are all optional failed validation instead of running
+// with its defaults. A stand-in tool keeps this from touching OmniFocus.
+test('a tool call without arguments validates as an empty object', async () => {
+  const { z } = await import('zod');
+  const server = createServer();
+  let received: unknown = 'not called';
+  server.registerTool(
+    'test_all_optional',
+    { description: 'test', inputSchema: z.strictObject({ limit: z.number().optional() }) },
+    async (args: unknown) => {
+      received = args;
+      return { content: [{ type: 'text' as const, text: 'ok' }] };
+    },
+  );
+  server.registerTool(
+    'test_required',
+    { description: 'test', inputSchema: z.strictObject({ id: z.string() }) },
+    async () => ({ content: [{ type: 'text' as const, text: 'ran' }] }),
+  );
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+  await server.connect(serverTransport);
+  const client = new Client({ name: 'test', version: '1' });
+  await client.connect(clientTransport);
+  try {
+    const ok = await client.callTool({ name: 'test_all_optional' });
+    assert.notEqual(ok.isError, true, JSON.stringify(ok.content));
+    assert.deepEqual(received, {});
+
+    const missing = await errorText(client, 'test_required', {});
+    assert.match(missing, /Input validation error/);
+    let noArgs = '';
+    try {
+      const result = await client.callTool({ name: 'test_required' });
+      assert.equal(result.isError, true);
+      noArgs = String((result.content as Array<{ text?: string }>)[0]?.text ?? '');
+    } catch (error) {
+      noArgs = String((error as Error).message);
+    }
+    assert.match(noArgs, /Input validation error/);
+  } finally {
+    await client.close();
+  }
+});

@@ -78,7 +78,8 @@ function boundToolErrors(server: McpServer): void {
     }
     if (!tool.inputSchema) return undefined;
     const schema = normalizeObjectSchema(tool.inputSchema as never) ?? tool.inputSchema;
-    const result = await safeParseAsync(schema as never, args);
+    // Like the SDK: a tools/call may omit arguments, which means an empty object.
+    const result = await safeParseAsync(schema as never, args ?? {});
     if (!result.success) {
       throw new McpError(
         ErrorCode.InvalidParams,
