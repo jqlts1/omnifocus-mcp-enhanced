@@ -15,7 +15,10 @@ const isoDate = z
     (value) => !Number.isNaN(Date.parse(value)),
     'Must be a valid ISO date',
   )
-  .describe('ISO 8601 date or date-time');
+  .describe('ISO 8601 date or date-time')
+  // Registry ids make the JSON Schema conversion publish these once as shared
+  // definitions; task nodes are built per level and would otherwise repeat them.
+  .meta({ id: 'OutlineDate' });
 
 const coreFields = {
   name: z.string().trim().min(1).describe('Name shown in OmniFocus'),
@@ -24,7 +27,8 @@ const coreFields = {
     .array(z.string().trim().min(1))
     .max(100)
     .optional()
-    .describe('Stable OmniFocus tag IDs; missing tags are never created'),
+    .describe('Stable OmniFocus tag IDs; missing tags are never created')
+    .meta({ id: 'OutlineTagIds' }),
   dueDate: isoDate.optional(),
   deferDate: isoDate.optional(),
   plannedDate: isoDate.optional(),
@@ -48,10 +52,10 @@ const repetitionSchema = z
   .strict()
   .describe(
     'Recurrence applied and verified inside the same creation transaction',
-  );
+  )
+  .meta({ id: 'OutlineRepetition' });
 
-type TaskNodeInput = z.infer<typeof taskNodeSchema>;
-const taskNodeSchema: z.ZodType<{
+interface TaskNodeInput {
   name: string;
   note?: string;
   tagIds?: string[];
@@ -68,15 +72,33 @@ const taskNodeSchema: z.ZodType<{
     catchUpAutomatically?: boolean;
   };
   children?: TaskNodeInput[];
-}> = z.lazy(() =>
-  z
+}
+
+/** Deepest task level an outline may use (project tasks are level 1). */
+const MAX_OUTLINE_DEPTH = 8;
+const OUTLINE_DEPTH_MESSAGE = 'An outline may contain at most eight task levels';
+
+/**
+ * The task node accepted at a given level. Built level by level instead of
+ * recursively, so validation never walks deeper than MAX_OUTLINE_DEPTH: at the
+ * deepest level `children` must be empty, and because that array declares a
+ * maximum, zod checks its length before looking inside it. A recursive schema
+ * parsed every nested children array before the depth check ran, so a deep
+ * enough chain of tasks overflowed the stack.
+ */
+function taskNodeAt(depth: number): z.ZodType<TaskNodeInput> {
+  const children =
+    depth >= MAX_OUTLINE_DEPTH
+      ? z.array(z.unknown()).max(0, OUTLINE_DEPTH_MESSAGE)
+      : z.array(taskNodeAt(depth + 1));
+  return z
     .object({
       ...coreFields,
       repetition: repetitionSchema.optional(),
-      children: z.array(taskNodeSchema).optional(),
+      children: children.optional(),
     })
-    .strict(),
-);
+    .strict() as z.ZodType<TaskNodeInput>;
+}
 
 const projectSchemaBase = z
   .object({
@@ -87,7 +109,7 @@ const projectSchemaBase = z
       .min(1)
       .optional()
       .describe('Stable OmniFocus folder ID'),
-    tasks: z.array(taskNodeSchema).optional(),
+    tasks: z.array(taskNodeAt(1)).optional(),
   })
   .strict();
 
@@ -119,11 +141,11 @@ const projectSchema = projectSchemaBase.superRefine((project, context) => {
       message: 'An outline may contain at most 200 task nodes',
     });
   }
-  if (bounds.maxDepth > 8) {
+  if (bounds.maxDepth > MAX_OUTLINE_DEPTH) {
     context.addIssue({
       code: z.ZodIssueCode.custom,
       path: ['tasks'],
-      message: 'An outline may contain at most eight task levels',
+      message: OUTLINE_DEPTH_MESSAGE,
     });
   }
 });
