@@ -1,5 +1,5 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { normalizeObjectSchema, safeParseAsync } from '@modelcontextprotocol/sdk/server/zod-compat.js';
+import { normalizeObjectSchema, safeParse, safeParseAsync } from '@modelcontextprotocol/sdk/server/zod-compat.js';
 import { ErrorCode, McpError } from '@modelcontextprotocol/sdk/types.js';
 import { boundErrorText, formatValidationIssues } from './toolErrors.js';
 import { getPackageVersion } from './version.js';
@@ -38,6 +38,25 @@ function inputElementCount(value: unknown, max: number): number {
     }
   }
   return count;
+}
+
+/**
+ * Parse tool input synchronously when possible. zod 4.6.7's async object
+ * parser hands every collected issue to a single push call, which overflows
+ * the call stack past roughly 140,000 issues (70,000 empty perspective rules,
+ * well under the input cap) and loses the bounded message; the synchronous
+ * parser does not. No tool schema here has async refinements, but a schema
+ * that does is still parsed asynchronously.
+ */
+async function parseToolInput(schema: unknown, input: unknown) {
+  try {
+    return safeParse(schema as never, input);
+  } catch (error) {
+    if (error instanceof Error && /async|Promise/i.test(error.message)) {
+      return safeParseAsync(schema as never, input);
+    }
+    throw error;
+  }
 }
 
 type ToolInputValidator = (
@@ -79,7 +98,7 @@ function boundToolErrors(server: McpServer): void {
     if (!tool.inputSchema) return undefined;
     const schema = normalizeObjectSchema(tool.inputSchema as never) ?? tool.inputSchema;
     // Like the SDK: a tools/call may omit arguments, which means an empty object.
-    const result = await safeParseAsync(schema as never, args ?? {});
+    const result = await parseToolInput(schema, args ?? {});
     if (!result.success) {
       throw new McpError(
         ErrorCode.InvalidParams,

@@ -336,3 +336,27 @@ test('a tool call without arguments validates as an empty object', async () => {
     await client.close();
   }
 });
+
+// zod 4.6.7's async object parser hands every collected issue to one push
+// call, which overflowed the stack past roughly 140,000 issues: 99,000 empty
+// rules (two issues each, under the input cap) returned a bare stack error
+// with no paths. Input is now parsed synchronously. dryRun keeps it from writing.
+test('a very broad malformed rule array still gets a bounded validation message', async () => {
+  const args = {
+    action: 'update',
+    name: 'x',
+    dryRun: true,
+    rules: { match: 'any', rules: Array.from({ length: 99_000 }, () => ({})) },
+  };
+  assert.ok(elementCount(args) < MAX_TOOL_INPUT_ELEMENTS);
+  const client = await connectedClient();
+  try {
+    const message = await errorText(client, 'manage_perspectives', args);
+    assert.doesNotMatch(message, /Maximum call stack/);
+    assert.match(message, /Input validation error/);
+    assert.match(message, /at rules\.rules\[0\]/);
+    assert.match(message, /and 197980 more validation issues/);
+  } finally {
+    await client.close();
+  }
+});
