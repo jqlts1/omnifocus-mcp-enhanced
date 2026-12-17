@@ -38,11 +38,10 @@ const relativeSpanSchema = z
   })
   .strict();
 
-const dateWhenSchema = z.union([
-  z.literal('today'),
-  z.literal('tomorrow'),
-  z.literal('yesterday'),
-  z
+const DATE_WORDS = ['today', 'tomorrow', 'yesterday'] as const;
+
+const datePredicates = {
+  on: z
     .object({
       on: z
         .string()
@@ -50,9 +49,9 @@ const dateWhenSchema = z.union([
         .describe('Date phrase OmniFocus parses, e.g. "today" or "next monday".'),
     })
     .strict(),
-  z.object({ inThePast: relativeSpanSchema }).strict(),
-  z.object({ inTheNext: relativeSpanSchema }).strict(),
-  z
+  inThePast: z.object({ inThePast: relativeSpanSchema }).strict(),
+  inTheNext: z.object({ inTheNext: relativeSpanSchema }).strict(),
+  between: z
     .object({
       between: z
         .object({
@@ -65,7 +64,49 @@ const dateWhenSchema = z.union([
         ),
     })
     .strict(),
+};
+
+const dateWhenUnion = z.union([
+  z.literal(DATE_WORDS[0]),
+  z.literal(DATE_WORDS[1]),
+  z.literal(DATE_WORDS[2]),
+  datePredicates.on,
+  datePredicates.inThePast,
+  datePredicates.inTheNext,
+  datePredicates.between,
 ]);
+
+// The union's predicates have no shared discriminator, so zod would try all
+// seven and keep every one's errors, 9 to 13 issues per malformed date rule.
+// Validate only the predicate the value names, and publish the union. The check
+// is passed to the constructor because z.unknown().superRefine() derives a child
+// schema, and zod cannot convert a child that overrides its JSON Schema.
+const checkDateWhen = z.superRefine<unknown>((value, ctx) => {
+  if ((DATE_WORDS as readonly unknown[]).includes(value)) return;
+  const predicate =
+    value !== null && typeof value === 'object'
+      ? (Object.keys(datePredicates) as Array<keyof typeof datePredicates>).find((key) => Object.hasOwn(value, key))
+      : undefined;
+  if (!predicate) {
+    ctx.addIssue({
+      code: 'custom',
+      message: 'must be today, tomorrow, yesterday, or an object with on, inThePast, inTheNext, or between',
+    });
+    return;
+  }
+  const result = datePredicates[predicate].safeParse(value);
+  for (const issue of result.error?.issues ?? []) {
+    ctx.addIssue({ code: 'custom', message: issue.message, path: [...issue.path] });
+  }
+});
+const dateWhenSchema = new z.ZodUnknown({
+  type: 'unknown',
+  checks: [checkDateWhen],
+}) as unknown as typeof dateWhenUnion;
+(dateWhenSchema._zod as { toJSONSchema?: () => object }).toJSONSchema = () => {
+  const { $schema: _draft, ...published } = z.toJSONSchema(dateWhenUnion, { io: 'input', target: 'draft-7' });
+  return published;
+};
 
 const FLAG_TYPES = [
   'repeats',

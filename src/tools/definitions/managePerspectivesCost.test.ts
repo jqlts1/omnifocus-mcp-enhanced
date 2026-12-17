@@ -11,7 +11,16 @@ const schema = z.strictObject(inputShape);
 // rule node. The node is now one discriminated union on type, so a malformed
 // node costs one or two issues and a large malformed document stays cheap.
 test('manage_perspectives reports at most two issues per malformed rule node', () => {
-  for (const bad of [{}, { type: 'bogus' }, { match: 'any', rules: [{}] }]) {
+  const malformed = [
+    {},
+    { type: 'bogus' },
+    { match: 'any', rules: [{}] },
+    { type: 'date' },
+    { type: 'date', when: {} },
+    { type: 'date', when: { other: 1 } },
+    { type: 'date', when: { on: 1 } },
+  ];
+  for (const bad of malformed) {
     const nodes = 1_000;
     const result = schema.safeParse({
       action: 'update',
@@ -119,4 +128,41 @@ test('manage_perspectives accepts back a document with an unresolved reference',
       /needs an "id" or a "name"/.test(error),
     ),
   );
+});
+
+// The date predicates were a plain union, so one malformed date rule kept the
+// errors of all seven and reported only "Invalid input".
+test('manage_perspectives checks a date rule against the predicate it names', () => {
+  const parse = (when: unknown) =>
+    schema.safeParse({
+      action: 'update',
+      name: 'x',
+      rules: { match: 'any', rules: [{ type: 'date', field: 'due', when }] },
+    });
+  const span = { amount: 2, unit: 'week' };
+  for (const when of [
+    'today',
+    'tomorrow',
+    'yesterday',
+    { on: 'next monday' },
+    { inThePast: span },
+    { inTheNext: span },
+    { between: { after: null, before: 'today' } },
+  ]) {
+    const result = parse(when);
+    assert.equal(result.success, true, JSON.stringify(result.error?.issues));
+    assert.deepEqual((result.data!.rules!.rules[0] as { when: unknown }).when, when);
+  }
+
+  const problems = (when: unknown) =>
+    parse(when).error!.issues.map((issue) => `${issue.path.slice(4).join('.')}: ${issue.message}`);
+  for (const when of [undefined, null, 'someday', {}, []]) {
+    assert.match(problems(when).join(), /^: must be today, tomorrow, yesterday, or an object with on/);
+  }
+  assert.match(problems({ inThePast: { amount: -1, unit: 'week' } }).join(), /^inThePast\.amount: /);
+  assert.match(problems({ on: 'today', inTheNext: span }).join(), /^: Unrecognized key: "inTheNext"/);
+
+  // Clients still see every predicate in the published schema.
+  const json = JSON.stringify(z.toJSONSchema(schema, { io: 'input', target: 'draft-7' }));
+  for (const key of ['on', 'inThePast', 'inTheNext', 'between']) assert.match(json, new RegExp(`"required":\\["${key}"\\]`));
 });
