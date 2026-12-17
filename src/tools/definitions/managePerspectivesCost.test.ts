@@ -3,7 +3,7 @@ import test from 'node:test';
 import { z } from 'zod';
 
 import { inputShape } from './managePerspectives.js';
-import { validateRuleDocument } from '../primitives/perspectiveRuleDsl.js';
+import { friendlyToNative, nativeToFriendly, validateRuleDocument } from '../primitives/perspectiveRuleDsl.js';
 
 const schema = z.strictObject(inputShape);
 
@@ -103,4 +103,20 @@ test('manage_perspectives stops validating at the rule depth limit', () => {
 test('manage_perspectives publishes a compact depth-limited schema', () => {
   const json = JSON.stringify(z.toJSONSchema(schema, { io: 'input', target: 'draft-7' }));
   assert.ok(json.length < 20_000, `published schema is ${json.length} bytes`);
+});
+
+// get returns a null name for a tag, project, or folder that no longer exists,
+// and the update schema rejected it, so that perspective could not be edited.
+test('manage_perspectives accepts back a document with an unresolved reference', () => {
+  const native = [{ actionHasAnyOfTags: ['tag-1', 'gone-1'] }];
+  const rules = nativeToFriendly(native, 'all', { 'tag-1': 'Work' });
+  const result = schema.safeParse({ action: 'update', name: 'x', rules });
+  assert.equal(result.success, true, JSON.stringify(result.error?.issues));
+  assert.deepEqual(friendlyToNative(result.data!.rules as typeof rules).rules, native);
+  // A null name identifies nothing on its own, so the handler still refuses it.
+  assert.ok(
+    validateRuleDocument({ match: 'all', rules: [{ type: 'tagged-any', refs: [{ name: null }] }] }).some((error) =>
+      /needs an "id" or a "name"/.test(error),
+    ),
+  );
 });

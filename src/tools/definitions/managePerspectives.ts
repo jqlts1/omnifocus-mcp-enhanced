@@ -18,9 +18,12 @@ const refSchema = z
       .min(1)
       .optional()
       .describe('OmniFocus primary key. Preferred: needs no name lookup.'),
+    // get reports an id whose item no longer exists with a null name, so update
+    // must accept that back. validateRuleDocument still requires an id or a name.
     name: z
       .string()
       .min(1)
+      .nullable()
       .optional()
       .describe(
         'Display name, resolved when no id is given. Tags accept a full path such as "团队 / 守一". Ambiguous names are rejected.',
