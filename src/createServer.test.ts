@@ -15,15 +15,20 @@ async function connectedClient(): Promise<Client> {
   return client;
 }
 
-/** The tool error text, whether the SDK throws or returns an isError result. */
-async function callError(client: Client, args: Record<string, unknown>): Promise<string> {
+/**
+ * The text of a failed tool call, whether the SDK throws or returns isError.
+ * Only the call itself is caught, so a call that unexpectedly succeeds fails
+ * the test here instead of being returned as its message.
+ */
+async function errorText(client: Client, name: string, args?: Record<string, unknown>): Promise<string> {
+  let result: Awaited<ReturnType<Client['callTool']>>;
   try {
-    const result = await client.callTool({ name: 'count_tasks', arguments: args });
-    assert.equal(result.isError, true, 'the call must fail validation');
-    return String((result.content as Array<{ text?: string }>)[0]?.text ?? '');
+    result = await client.callTool(args === undefined ? { name } : { name, arguments: args });
   } catch (error) {
     return String((error as Error).message);
   }
+  assert.equal(result.isError, true, `${name} must fail`);
+  return String((result.content as Array<{ text?: string }>)[0]?.text ?? '');
 }
 
 // GHSA-mrhx-c7xc-m3w5: zod collects one issue per failing array element and only
@@ -33,13 +38,13 @@ async function callError(client: Client, args: Record<string, unknown>): Promise
 test('createServer refuses an oversized tool payload before validating elements', async () => {
   const client = await connectedClient();
   try {
-    const oversized = await callError(client, {
+    const oversized = await errorText(client, 'count_tasks', {
       taskStatus: Array.from({ length: MAX_TOOL_INPUT_ELEMENTS + 1 }, () => 0),
     });
     assert.match(oversized, new RegExp(`more than the maximum of ${MAX_TOOL_INPUT_ELEMENTS} elements`));
 
     // Below the cap, ordinary validation still reports the bad values.
-    const small = await callError(client, { taskStatus: [0] });
+    const small = await errorText(client, 'count_tasks', { taskStatus: [0] });
     assert.doesNotMatch(small, /maximum of \d+ elements/);
     assert.match(small, /taskStatus/);
   } finally {
@@ -92,14 +97,7 @@ test('the input cap admits a maximal create_project_from_outline request', async
 
   const client = await connectedClient();
   try {
-    let message = '';
-    try {
-      const result = await client.callTool({ name: 'create_project_from_outline', arguments: args });
-      assert.equal(result.isError, true, 'the unknown argument must fail validation');
-      message = String((result.content as Array<{ text?: string }>)[0]?.text ?? '');
-    } catch (error) {
-      message = String((error as Error).message);
-    }
+    const message = await errorText(client, 'create_project_from_outline', args);
     assert.doesNotMatch(message, /maximum of \d+ elements/);
     assert.match(message, /Unrecognized key/);
   } finally {
@@ -159,14 +157,7 @@ test('a maximal batch_edit_items request passes the cap and reaches validation',
 
   const client = await connectedClient();
   try {
-    let message = '';
-    try {
-      const result = await client.callTool({ name: 'batch_edit_items', arguments: args });
-      assert.equal(result.isError, true);
-      message = String((result.content as Array<{ text?: string }>)[0]?.text ?? '');
-    } catch (error) {
-      message = String((error as Error).message);
-    }
+    const message = await errorText(client, 'batch_edit_items', args);
     assert.doesNotMatch(message, /maximum of \d+ elements/);
     assert.match(message, /Unrecognized key/);
   } finally {
@@ -193,14 +184,7 @@ test('the input cap admits a large saved perspective sent back to update', async
 
   const client = await connectedClient();
   try {
-    let message = '';
-    try {
-      const result = await client.callTool({ name: 'manage_perspectives', arguments: args });
-      assert.equal(result.isError, true);
-      message = String((result.content as Array<{ text?: string }>)[0]?.text ?? '');
-    } catch (error) {
-      message = String((error as Error).message);
-    }
+    const message = await errorText(client, 'manage_perspectives', args);
     assert.doesNotMatch(message, /maximum of \d+ elements/);
     assert.match(message, /Unrecognized key/);
   } finally {
@@ -223,14 +207,7 @@ test('createServer bounds a tool error with many validation issues', async () =>
 
   const client = await connectedClient();
   try {
-    let message = '';
-    try {
-      const result = await client.callTool({ name: 'manage_perspectives', arguments: args });
-      assert.equal(result.isError, true);
-      message = String((result.content as Array<{ text?: string }>)[0]?.text ?? '');
-    } catch (error) {
-      message = String((error as Error).message);
-    }
+    const message = await errorText(client, 'manage_perspectives', args);
     assert.ok(message.length <= MAX_TOOL_ERROR_CHARS + 100, `error is ${message.length} characters`);
     assert.match(message, /at rules\.rules\[0\]\.type/);
     assert.match(message, /and \d+ more validation issues/);
@@ -238,17 +215,6 @@ test('createServer bounds a tool error with many validation issues', async () =>
     await client.close();
   }
 });
-
-/** The text of a failed tool call, whether the SDK throws or returns isError. */
-async function errorText(client: Client, name: string, args: Record<string, unknown>): Promise<string> {
-  try {
-    const result = await client.callTool({ name, arguments: args });
-    assert.equal(result.isError, true, `${name} must fail`);
-    return String((result.content as Array<{ text?: string }>)[0]?.text ?? '');
-  } catch (error) {
-    return String((error as Error).message);
-  }
-}
 
 // A quoted unknown key keeps its line break. Counting lines let one multi-line
 // key exhaust the issue budget and misreport the omitted count; issues are now
@@ -323,14 +289,7 @@ test('a tool call without arguments validates as an empty object', async () => {
 
     const missing = await errorText(client, 'test_required', {});
     assert.match(missing, /Input validation error/);
-    let noArgs = '';
-    try {
-      const result = await client.callTool({ name: 'test_required' });
-      assert.equal(result.isError, true);
-      noArgs = String((result.content as Array<{ text?: string }>)[0]?.text ?? '');
-    } catch (error) {
-      noArgs = String((error as Error).message);
-    }
+    const noArgs = await errorText(client, 'test_required');
     assert.match(noArgs, /Input validation error/);
   } finally {
     await client.close();
