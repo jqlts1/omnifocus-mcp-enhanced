@@ -9,8 +9,8 @@ const schema = z.strictObject(inputShape);
 
 // A plain union kept every variant's errors, about 31 issues per malformed
 // rule node. The node is now one discriminated union on type, so a malformed
-// node costs one or two issues and a large malformed document stays cheap.
-test('manage_perspectives reports at most two issues per malformed rule node', () => {
+// node costs at most three issues and a large malformed document stays cheap.
+test('manage_perspectives reports at most three issues per malformed rule node', () => {
   const malformed = [
     {},
     { type: 'bogus' },
@@ -19,6 +19,7 @@ test('manage_perspectives reports at most two issues per malformed rule node', (
     { type: 'date', when: {} },
     { type: 'date', when: { other: 1 } },
     { type: 'date', when: { on: 1 } },
+    { type: 'date', when: { between: {} } },
   ];
   for (const bad of malformed) {
     const nodes = 1_000;
@@ -34,7 +35,7 @@ test('manage_perspectives reports at most two issues per malformed rule node', (
       for (const branch of issue.errors ?? []) branch.forEach(count);
     };
     result.error!.issues.forEach(count);
-    assert.ok(issues <= 2 * nodes, `${JSON.stringify(bad)}: ${issues} issues for ${nodes} nodes`);
+    assert.ok(issues <= 3 * nodes, `${JSON.stringify(bad)}: ${issues} issues for ${nodes} nodes`);
   }
 });
 

@@ -228,8 +228,8 @@ type RuleNodeInput =
   | { match: 'all' | 'any' | 'none'; rules: RuleNodeInput[]; enabled?: boolean };
 
 // A group has no type. Declaring its type absent lets one discriminated union
-// pick a node's variant from `type` alone, so a malformed node costs one or two
-// validation issues rather than one set per variant. That bounds the work a
+// pick a node's variant from `type` alone, so a malformed node costs at most
+// three validation issues rather than one set per variant. That bounds the work a
 // large malformed rule document can cause within the server's input cap.
 const absentType = z.undefined();
 // zod 4 cannot express undefined in JSON Schema; publish it as "must be absent".
