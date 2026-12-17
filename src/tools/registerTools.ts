@@ -8,6 +8,8 @@ import type {
   ZodRawShapeCompat,
 } from '@modelcontextprotocol/sdk/server/zod-compat.js';
 import type { ToolAnnotations } from '@modelcontextprotocol/sdk/types.js';
+import { z } from 'zod';
+import { boundErrorResult } from '../toolErrors.js';
 
 import * as addOmniFocusTaskTool from './definitions/addOmniFocusTask.js';
 import * as addProjectTool from './definitions/addProject.js';
@@ -255,19 +257,39 @@ const TOOLS = [
   },
 ] as unknown as ToolRegistration[];
 
+/**
+ * The published input schema for a tool: its top-level arguments as a strict
+ * object. zod 4 converts a default (strip) object to JSON Schema without
+ * `additionalProperties: false`, so clients would no longer be told to reject
+ * unknown arguments, and a misspelled argument such as `note` for `newNote`
+ * would be silently dropped. A strict object restores the advertised contract
+ * and rejects unknown top-level keys at validation time.
+ */
+function strictInput(name: string, tool: ToolModule): z.ZodObject {
+  const shape =
+    tool.inputShape ?? (tool.schema as unknown as { shape?: z.ZodRawShape }).shape;
+  if (!shape) {
+    throw new Error(`Tool ${name} must declare an object input schema`);
+  }
+  return z.strictObject(shape as z.ZodRawShape);
+}
+
 export function registerTools(server: McpServer): void {
   for (const { name, description, tool, annotations } of TOOLS) {
     server.registerTool(
       name,
       {
         description,
-        inputSchema: tool.inputShape ?? tool.schema,
+        inputSchema: strictInput(name, tool),
         annotations,
         // Omit the key entirely when absent: passing `undefined` would still
         // register an output schema on some SDK paths.
         ...(tool.outputSchema ? { outputSchema: tool.outputSchema } : {}),
       },
-      tool.handler,
+      // A handler's own isError result bypasses the SDK's error path, so bound
+      // its text here; an oversized error would make the client disconnect.
+      (async (...args: Parameters<ToolCallback<AnySchema>>) =>
+        boundErrorResult(await (tool.handler as (...a: unknown[]) => unknown)(...args))) as ToolCallback<AnySchema>,
     );
   }
 }

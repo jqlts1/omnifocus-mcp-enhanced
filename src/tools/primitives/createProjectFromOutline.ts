@@ -96,7 +96,14 @@ function validatedCoreFields(
     throw new Error(`${path}: tagIds must contain stable non-empty IDs`);
   }
 
-  return { ...fields, name, tagIds: [...new Set(tagIds)] };
+  // Drop the nested outline: the plan's flat task list already records it, and
+  // keeping it would send each deep task to OmniFocus once per ancestor.
+  const {
+    tasks: _tasks,
+    children: _children,
+    ...core
+  } = fields as OutlineCoreFields & { tasks?: unknown; children?: unknown };
+  return { ...core, name, tagIds: [...new Set(tagIds)] };
 }
 
 export function buildProjectOutlinePlan(
@@ -120,6 +127,9 @@ export function buildProjectOutlinePlan(
     parentPath: string,
     depth: number,
   ): void => {
+    // A task at the eighth level has no children to place; only a level that
+    // actually holds tasks can exceed the limit.
+    if (nodes.length === 0) return;
     if (depth > 8) throw new Error(`${parentPath}: exceeds eight task levels`);
     for (const node of nodes) {
       if (tasks.length >= 200) {

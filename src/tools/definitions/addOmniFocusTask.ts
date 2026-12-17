@@ -35,7 +35,7 @@ export const schema = z.object({
     .number()
     .optional()
     .describe('Estimated time to complete the task, in minutes'),
-  tags: z.array(z.string()).optional().describe('Tags to assign to the task'),
+  tags: z.array(z.string()).max(100).optional().describe('Tags to assign to the task'),
   exclusiveTags: z
     .boolean()
     .optional()

@@ -128,3 +128,26 @@ test('registerTools forwards an output schema only for migrated tools', () => {
     );
   }
 });
+
+// zod 4 converts a default (strip) object to JSON Schema without
+// additionalProperties: false, so every tool registers a strict top-level
+// object: clients are told to reject unknown arguments, and validation does.
+test('registerTools publishes strict top-level input schemas', async () => {
+  const { z } = await import('zod');
+  for (const call of captureTools()) {
+    const schema = call.config.inputSchema as unknown as import('zod').ZodType;
+    const json = z.toJSONSchema(schema, { io: 'input', target: 'draft-7' }) as {
+      type?: string;
+      additionalProperties?: unknown;
+    };
+    assert.equal(json.type, 'object', call.name);
+    assert.equal(json.additionalProperties, false, `${call.name} must reject unknown arguments`);
+
+    const parsed = schema.safeParse({ __unknownArgument: true });
+    assert.equal(parsed.success, false, call.name);
+    assert.ok(
+      parsed.error?.issues.some((issue) => issue.code === 'unrecognized_keys'),
+      `${call.name} must report the unknown key`,
+    );
+  }
+});

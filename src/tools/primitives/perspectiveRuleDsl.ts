@@ -512,7 +512,9 @@ export function nativeToFriendly(
   const rules = Array.isArray(nativeRules) ? nativeRules : [];
   return {
     match: isAggregation(aggregation) ? aggregation : 'all',
-    rules: rules.map((rule) => nativeRuleToNode(rule, names, 0)),
+    // Top-level rules are depth 1, as in validateRuleDocument, so a group the
+    // update would refuse as too deep is returned raw and can be sent back.
+    rules: rules.map((rule) => nativeRuleToNode(rule, names, 1)),
   };
 }
 
@@ -671,12 +673,10 @@ function validateNode(
       errors.push(`${where}: raw rules require a "native" object`);
       return;
     }
-    for (const key of Object.keys(node.native)) {
-      if (DEAD_RULE_KEYS.includes(key)) {
-        errors.push(
-          `${where}: "${key}" is ignored by the OmniFocus filter engine and would make this perspective match everything`,
-        );
-      }
+    for (const key of deadRuleKeysIn(node.native)) {
+      errors.push(
+        `${where}: "${key}" is ignored by the OmniFocus filter engine and would make this perspective match everything`,
+      );
     }
     return;
   }
@@ -821,6 +821,29 @@ function validateDateWhen(when: unknown, where: string, errors: string[]): void 
   errors.push(
     `${where}: "when" must use one of on, inThePast, inTheNext, between`,
   );
+}
+
+/**
+ * The ignored rule keys anywhere in a native rule, including inside nested
+ * groups and disabled wrappers. A group deeper than MAX_RULE_DEPTH is read as
+ * a raw rule, so its children are only checked here. Iterative, and the input
+ * cap bounds how much it can visit.
+ */
+function deadRuleKeysIn(native: Record<string, unknown>): string[] {
+  const found = new Set<string>();
+  const pending: unknown[] = [native];
+  while (pending.length > 0) {
+    const rule = pending.pop();
+    if (!isPlainObject(rule)) continue;
+    for (const key of Object.keys(rule)) {
+      if (DEAD_RULE_KEYS.includes(key)) found.add(key);
+    }
+    const children = rule[AGGREGATE_RULES_KEY];
+    // One push per child: spreading a very large array overflows the stack.
+    if (Array.isArray(children)) for (const child of children) pending.push(child);
+    if (DISABLED_RULE_KEY in rule) pending.push(rule[DISABLED_RULE_KEY]);
+  }
+  return [...found];
 }
 
 /** Returns a list of human-readable problems; empty means the document is safe to write. */

@@ -153,10 +153,14 @@ export async function updatePerspective(
   if (params.rules) {
     const errors = validateRuleDocument(params.rules);
     if (errors.length > 0) {
+      // List the first errors and count the rest: a large invalid document can
+      // yield one error per rule, and the whole list could outgrow the reply.
+      const shown = errors.slice(0, 20);
+      const more = errors.length > shown.length ? `\n... and ${errors.length - shown.length} more rule errors` : '';
       throw new Error(
-        `Refusing to write invalid rules. OmniFocus stores rules without validating them, so an invalid rule would silently make this perspective match everything:\n- ${errors.join(
+        `Refusing to write invalid rules. OmniFocus stores rules without validating them, so an invalid rule would silently make this perspective match everything:\n- ${shown.join(
           '\n- ',
-        )}`,
+        )}${more}`,
       );
     }
     const converted = friendlyToNative(params.rules);

@@ -5,6 +5,7 @@ import {
   updatePerspective,
 } from '../primitives/managePerspectives.js';
 import {
+  MAX_RULE_DEPTH,
   type PerspectiveRuleDocument,
   describeRuleDocument,
 } from '../primitives/perspectiveRuleDsl.js';
@@ -17,9 +18,12 @@ const refSchema = z
       .min(1)
       .optional()
       .describe('OmniFocus primary key. Preferred: needs no name lookup.'),
+    // get reports an id whose item no longer exists with a null name, so update
+    // must accept that back. validateRuleDocument still requires an id or a name.
     name: z
       .string()
       .min(1)
+      .nullable()
       .optional()
       .describe(
         'Display name, resolved when no id is given. Tags accept a full path such as "团队 / 守一". Ambiguous names are rejected.',
@@ -34,11 +38,10 @@ const relativeSpanSchema = z
   })
   .strict();
 
-const dateWhenSchema = z.union([
-  z.literal('today'),
-  z.literal('tomorrow'),
-  z.literal('yesterday'),
-  z
+const DATE_WORDS = ['today', 'tomorrow', 'yesterday'] as const;
+
+const datePredicates = {
+  on: z
     .object({
       on: z
         .string()
@@ -46,9 +49,9 @@ const dateWhenSchema = z.union([
         .describe('Date phrase OmniFocus parses, e.g. "today" or "next monday".'),
     })
     .strict(),
-  z.object({ inThePast: relativeSpanSchema }).strict(),
-  z.object({ inTheNext: relativeSpanSchema }).strict(),
-  z
+  inThePast: z.object({ inThePast: relativeSpanSchema }).strict(),
+  inTheNext: z.object({ inTheNext: relativeSpanSchema }).strict(),
+  between: z
     .object({
       between: z
         .object({
@@ -61,7 +64,49 @@ const dateWhenSchema = z.union([
         ),
     })
     .strict(),
+};
+
+const dateWhenUnion = z.union([
+  z.literal(DATE_WORDS[0]),
+  z.literal(DATE_WORDS[1]),
+  z.literal(DATE_WORDS[2]),
+  datePredicates.on,
+  datePredicates.inThePast,
+  datePredicates.inTheNext,
+  datePredicates.between,
 ]);
+
+// The union's predicates have no shared discriminator, so zod would try all
+// seven and keep every one's errors, 9 to 13 issues per malformed date rule.
+// Validate only the predicate the value names, and publish the union. The check
+// is passed to the constructor because z.unknown().superRefine() derives a child
+// schema, and zod cannot convert a child that overrides its JSON Schema.
+const checkDateWhen = z.superRefine<unknown>((value, ctx) => {
+  if ((DATE_WORDS as readonly unknown[]).includes(value)) return;
+  const predicate =
+    value !== null && typeof value === 'object'
+      ? (Object.keys(datePredicates) as Array<keyof typeof datePredicates>).find((key) => Object.hasOwn(value, key))
+      : undefined;
+  if (!predicate) {
+    ctx.addIssue({
+      code: 'custom',
+      message: 'must be today, tomorrow, yesterday, or an object with on, inThePast, inTheNext, or between',
+    });
+    return;
+  }
+  const result = datePredicates[predicate].safeParse(value);
+  for (const issue of result.error?.issues ?? []) {
+    ctx.addIssue({ code: 'custom', message: issue.message, path: [...issue.path] });
+  }
+});
+const dateWhenSchema = new z.ZodUnknown({
+  type: 'unknown',
+  checks: [checkDateWhen],
+}) as unknown as typeof dateWhenUnion;
+(dateWhenSchema._zod as { toJSONSchema?: () => object }).toJSONSchema = () => {
+  const { $schema: _draft, ...published } = z.toJSONSchema(dateWhenUnion, { io: 'input', target: 'draft-7' });
+  return published;
+};
 
 const FLAG_TYPES = [
   'repeats',
@@ -85,7 +130,10 @@ const enabledField = z
     'False keeps the rule stored but switched off, matching the OmniFocus UI toggle. Defaults to true.',
   );
 
-const leafSchema = z.union([
+// Discriminated on type, so a malformed rule is checked against the one variant
+// its type names (or reported once as an unknown type) instead of every variant:
+// a plain union keeps each variant's errors, about 31 issues per bad rule.
+const leafSchema = z.discriminatedUnion('type', [
   z.object({ type: z.enum(FLAG_TYPES), enabled: enabledField }).strict(),
   z
     .object({
@@ -166,7 +214,7 @@ const leafSchema = z.union([
     .object({
       type: z.literal('raw'),
       native: z
-        .record(z.unknown())
+        .record(z.string(), z.unknown())
         .describe(
           'A rule this tool does not model, preserved verbatim from a previous read. Do not invent these.',
         ),
@@ -179,25 +227,65 @@ type RuleNodeInput =
   | z.infer<typeof leafSchema>
   | { match: 'all' | 'any' | 'none'; rules: RuleNodeInput[]; enabled?: boolean };
 
-const ruleNodeSchema: z.ZodType<RuleNodeInput> = z.lazy(() =>
-  z.union([
-    leafSchema,
+// A group has no type. Declaring its type absent lets one discriminated union
+// pick a node's variant from `type` alone, so a malformed node costs at most
+// three validation issues rather than one set per variant. That bounds the work a
+// large malformed rule document can cause within the server's input cap.
+const absentType = z.undefined();
+// zod 4 cannot express undefined in JSON Schema; publish it as "must be absent".
+(absentType._zod as { toJSONSchema?: () => object }).toJSONSchema = () => ({ not: {} });
+
+/**
+ * The rule node accepted at a given nesting depth (top-level rules are depth 1).
+ * Built level by level instead of recursively, so validation never walks deeper
+ * than MAX_RULE_DEPTH: groups are allowed above it and only leaves at it, the
+ * same limit validateRuleDocument enforces. A recursive schema let a deep
+ * malformed tree repeat its full path in every issue (a 100-level tree with
+ * 1,000 bad leaves cost about 200 MB) and overflow the stack past ~1,000 levels.
+ */
+// Each leaf variant carries a registry id, so the JSON Schema conversion
+// publishes it once as a shared definition and every depth level refers to it,
+// instead of repeating all ten variants at every level.
+const leafOptions = leafSchema.options.map((option, index) =>
+  option.meta({ id: `PerspectiveRuleLeaf${index + 1}` }),
+) as unknown as typeof leafSchema.options;
+
+function ruleNodeAt(depth: number): z.ZodType<RuleNodeInput> {
+  if (depth >= MAX_RULE_DEPTH) {
+    // A group here exceeds the limit, whatever its rules hold. Its rules field
+    // never validates, with the message validateRuleDocument gives, and zod
+    // rejects it without walking the children.
+    return z.discriminatedUnion('type', [
+      ...leafOptions,
+      z
+        .object({
+          type: absentType.optional(),
+          match: z.enum(['all', 'any', 'none']),
+          rules: z.never({ error: `rule nesting exceeds ${MAX_RULE_DEPTH} levels` }),
+          enabled: enabledField,
+        })
+        .strict(),
+    ]) as z.ZodType<RuleNodeInput>;
+  }
+  return z.discriminatedUnion('type', [
+    ...leafOptions,
     z
       .object({
+        type: absentType.optional(),
         match: z.enum(['all', 'any', 'none']),
-        rules: z.array(ruleNodeSchema).min(1),
+        rules: z.array(ruleNodeAt(depth + 1)).min(1),
         enabled: enabledField,
       })
       .strict(),
-  ]),
-);
+  ]) as z.ZodType<RuleNodeInput>;
+}
 
 const ruleDocumentSchema = z
   .object({
     match: z
       .enum(['all', 'any', 'none'])
       .describe('How the top-level rules combine.'),
-    rules: z.array(ruleNodeSchema),
+    rules: z.array(ruleNodeAt(1)),
   })
   .strict();
 
