@@ -44,3 +44,14 @@ test('buildProjectOutlinePlan accepts eight task levels and rejects a ninth', as
   assert.equal(eight.tasks.length, 8);
   assert.throws(() => buildProjectOutlinePlan({ name: 'p', tasks: [chain(9)] } as never), /exceeds eight task levels/);
 });
+
+// Each plan node and the project spread their whole input, so the nested
+// children stayed in the plan next to the flattened list.
+test('the execution plan holds each task once', async () => {
+  const { buildProjectOutlinePlan } = await import('../primitives/createProjectFromOutline.js');
+  const plan = buildProjectOutlinePlan({ name: 'Launch', tasks: [chain(8)] } as never);
+  assert.equal(plan.tasks.length, 8);
+  assert.ok(!('tasks' in plan.project));
+  assert.ok(plan.tasks.every((node) => !('children' in node)));
+  assert.equal(JSON.stringify(plan).split('"name":"leaf"').length - 1, 1);
+});
