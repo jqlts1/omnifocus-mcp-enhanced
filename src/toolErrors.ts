@@ -5,6 +5,8 @@
  * explanation. Every error a tool returns passes through these helpers.
  */
 
+import { sanitizeString } from './utils/sanitize.js';
+
 /** Validation issues listed in a validation error; the rest are counted. */
 export const MAX_TOOL_ERROR_ISSUES = 20;
 /** Upper bound on any tool error text. */
@@ -18,13 +20,14 @@ interface IssueLike {
 /**
  * One line of at most `max` characters. Control characters, including a lone
  * carriage return or a terminal escape, are shown escaped (\n, \r, \u001b) so
- * an issue never spans lines or rewrites the terminal.
+ * an issue never spans lines or rewrites the terminal. Sanitized after the cut,
+ * which can split a surrogate pair such as an emoji.
  */
 function oneLine(text: string, max: number): string {
   const flat = String(text).replace(/[\u0000-\u001f\u007f]/g, (char) =>
     char === '\n' ? '\\n' : char === '\r' ? '\\r' : char === '\t' ? '\\t' : `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`,
   );
-  return flat.length > max ? `${flat.slice(0, max)}...` : flat;
+  return sanitizeString(flat.length > max ? `${flat.slice(0, max)}...` : flat);
 }
 
 /** The SDK's dot-path notation (a.b[0].c), with each key kept on one line. */
@@ -71,13 +74,14 @@ const TAIL_CHARS = 1_500;
  * validation label.
  */
 export function boundErrorText(text: string): string {
-  const value = String(text);
+  const value = sanitizeString(String(text));
   if (value.length <= MAX_TOOL_ERROR_CHARS) return value;
   // The marker fits inside the budget, so a capped error is never longer
   // than MAX_TOOL_ERROR_CHARS (a marker is at most ~40 characters).
   const markerRoom = 64;
-  const tail = value.slice(value.length - TAIL_CHARS);
-  const head = value.slice(0, MAX_TOOL_ERROR_CHARS - TAIL_CHARS - markerRoom);
+  // Either cut can split a surrogate pair; sanitizing drops the leftover half.
+  const tail = sanitizeString(value.slice(value.length - TAIL_CHARS));
+  const head = sanitizeString(value.slice(0, MAX_TOOL_ERROR_CHARS - TAIL_CHARS - markerRoom));
   const marker = `\n... (${value.length - head.length - tail.length} characters omitted) ...\n`;
   return `${head}${marker}${tail}`;
 }

@@ -71,3 +71,23 @@ test('formatValidationIssues escapes every control character', () => {
   assert.equal(text, 'Unrecognized key: "first\\rsecond\\u001b[2K\\u007f" at items[0]');
   assert.doesNotMatch(text, /[\u0000-\u001f\u007f]/);
 });
+
+// A cut at a fixed offset could land inside an emoji and leave half of its
+// surrogate pair, which the API's JSON parser rejects (see utils/sanitize.ts).
+test('shortened error text never ends in half a surrogate pair', () => {
+  const isolated = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/;
+  const emoji = '\u{1F600}';
+  // One pad is odd and one even, so each cut falls inside a pair for one of them.
+  for (const pad of ['', 'x']) {
+    const issue = { message: pad + emoji.repeat(300), path: [pad + emoji.repeat(90)] };
+    assert.doesNotMatch(formatValidationIssues([issue]), isolated);
+    for (const text of [pad + emoji.repeat(9_000), emoji.repeat(9_000) + pad]) {
+      const bounded = boundErrorText(text);
+      assert.doesNotMatch(bounded, isolated);
+      assert.ok(bounded.length <= MAX_TOOL_ERROR_CHARS);
+      const omitted = Number(/\((\d+) characters omitted\)/.exec(bounded)![1]);
+      const marker = /\n\.\.\. \(\d+ characters omitted\) \.\.\.\n/.exec(bounded)![0];
+      assert.equal(bounded.length - marker.length + omitted, text.length);
+    }
+  }
+});
