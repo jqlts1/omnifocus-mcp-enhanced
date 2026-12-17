@@ -62,26 +62,32 @@ export function formatValidationIssues(issues: readonly IssueLike[]): string {
   return text;
 }
 
+/**
+ * Upper bound on one item's error in a batch reply. A partly successful batch
+ * is not an error result, so the overall cap does not apply to it.
+ */
+export const MAX_BATCH_ITEM_ERROR_CHARS = 2_000;
+
 /** Characters kept from the end of a capped error. */
 const TAIL_CHARS = 1_500;
 
 /**
- * Cap any error text at MAX_TOOL_ERROR_CHARS, keeping both ends. Handlers put
+ * Cap any error text at `max` characters, keeping both ends. Handlers put
  * the explanation first and append what the caller needs to recover (a
  * residual project or task ID, recovery steps) last, so a long middle such as
  * a mismatch list is what gets cut. Runtime errors such as an osascript
  * failure keep their lines intact up to the cap and are not given a
  * validation label.
  */
-export function boundErrorText(text: string): string {
+export function boundErrorText(text: string, max: number = MAX_TOOL_ERROR_CHARS): string {
   const value = sanitizeString(String(text));
-  if (value.length <= MAX_TOOL_ERROR_CHARS) return value;
+  if (value.length <= max) return value;
   // The marker fits inside the budget, so a capped error is never longer
-  // than MAX_TOOL_ERROR_CHARS (a marker is at most ~40 characters).
+  // than `max` (a marker is at most ~40 characters).
   const markerRoom = 64;
   // Either cut can split a surrogate pair; sanitizing drops the leftover half.
   const tail = sanitizeString(value.slice(value.length - TAIL_CHARS));
-  const head = sanitizeString(value.slice(0, MAX_TOOL_ERROR_CHARS - TAIL_CHARS - markerRoom));
+  const head = sanitizeString(value.slice(0, max - TAIL_CHARS - markerRoom));
   const marker = `\n... (${value.length - head.length - tail.length} characters omitted) ...\n`;
   return `${head}${marker}${tail}`;
 }

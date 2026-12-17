@@ -1,5 +1,6 @@
 import { addOmniFocusTask, AddOmniFocusTaskParams } from './addOmniFocusTask.js';
 import { addProject, AddProjectParams } from './addProject.js';
+import { boundErrorText, MAX_BATCH_ITEM_ERROR_CHARS } from '../../toolErrors.js';
 
 // Define the parameters for the batch operation
 export type BatchAddItemsParams = {
@@ -135,7 +136,11 @@ export async function batchAddItems(items: BatchAddItemsParams[]): Promise<Batch
     
     return {
       success: overallSuccess,
-      results: results
+      results: results.map((result) =>
+        result.error === undefined
+          ? result
+          : { ...result, error: boundErrorText(result.error, MAX_BATCH_ITEM_ERROR_CHARS) },
+      )
     };
   } catch (error: any) {
     console.error("Error in batchAddItems:", error);

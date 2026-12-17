@@ -5,6 +5,14 @@ import {
 } from '../primitives/batchAddItems.js';
 import type { ToolHandlerExtra } from './toolHandler.js';
 
+/**
+ * Longest item name accepted. The reply repeats every name in its text and its
+ * structured content, so an unbounded one could push a partly successful reply
+ * past the client's 10 MiB message buffer and drop the connection after items
+ * were created. 100 items at this limit, with their errors, stay below it.
+ */
+export const MAX_ITEM_NAME_CHARS = 4_000;
+
 export const schema = z.object({
   items: z
     .array(
@@ -15,7 +23,7 @@ export const schema = z.object({
         type: z
           .enum(['task', 'project'])
           .describe("Type of item to add ('task' or 'project')"),
-        name: z.string().describe('The name of the item'),
+        name: z.string().max(MAX_ITEM_NAME_CHARS).describe('The name of the item'),
         note: z.string().optional().describe('Additional notes for the item'),
         dueDate: z
           .string()
