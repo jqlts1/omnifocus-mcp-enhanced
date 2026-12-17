@@ -63,3 +63,11 @@ test('boundErrorText never returns more than MAX_TOOL_ERROR_CHARS', () => {
     assert.ok(bounded.length <= MAX_TOOL_ERROR_CHARS, `${length} -> ${bounded.length}`);
   }
 });
+
+// Only LF and CRLF were escaped, so a lone carriage return (or a terminal
+// escape) in an unknown argument name could split or rewrite an issue line.
+test('formatValidationIssues escapes every control character', () => {
+  const text = formatValidationIssues([{ message: 'Unrecognized key: "first\rsecond\u001b[2K\u007f"', path: ['items', 0] }]);
+  assert.equal(text, 'Unrecognized key: "first\\rsecond\\u001b[2K\\u007f" at items[0]');
+  assert.doesNotMatch(text, /[\u0000-\u001f\u007f]/);
+});

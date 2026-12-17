@@ -15,9 +15,15 @@ interface IssueLike {
   path?: ReadonlyArray<PropertyKey>;
 }
 
-/** One line of at most `max` characters: line breaks are shown as \n. */
+/**
+ * One line of at most `max` characters. Control characters, including a lone
+ * carriage return or a terminal escape, are shown escaped (\n, \r, \u001b) so
+ * an issue never spans lines or rewrites the terminal.
+ */
 function oneLine(text: string, max: number): string {
-  const flat = String(text).replace(/\r?\n/g, '\\n');
+  const flat = String(text).replace(/[\u0000-\u001f\u007f]/g, (char) =>
+    char === '\n' ? '\\n' : char === '\r' ? '\\r' : char === '\t' ? '\\t' : `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`,
+  );
   return flat.length > max ? `${flat.slice(0, max)}...` : flat;
 }
 
