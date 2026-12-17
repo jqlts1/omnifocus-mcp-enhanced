@@ -3,7 +3,7 @@ import test from 'node:test';
 import { z } from 'zod';
 
 import { inputShape } from './managePerspectives.js';
-import { friendlyToNative, nativeToFriendly, validateRuleDocument } from '../primitives/perspectiveRuleDsl.js';
+import { friendlyToNative, MAX_RULE_DEPTH, nativeToFriendly, validateRuleDocument } from '../primitives/perspectiveRuleDsl.js';
 
 const schema = z.strictObject(inputShape);
 
@@ -165,4 +165,20 @@ test('manage_perspectives checks a date rule against the predicate it names', ()
   // Clients still see every predicate in the published schema.
   const json = JSON.stringify(z.toJSONSchema(schema, { io: 'input', target: 'draft-7' }));
   for (const key of ['on', 'inThePast', 'inTheNext', 'between']) assert.match(json, new RegExp(`"required":\\["${key}"\\]`));
+});
+
+// get expanded one more level of groups than update accepts, so a saved
+// perspective nested exactly that deep was returned in a form update refused.
+test('manage_perspectives accepts back a saved perspective nested past the limit', () => {
+  for (const depth of [MAX_RULE_DEPTH - 1, MAX_RULE_DEPTH, MAX_RULE_DEPTH + 2]) {
+    let rule: Record<string, unknown> = { actionAvailability: 'available' };
+    for (let level = 0; level < depth; level += 1) {
+      rule = { aggregateType: 'any', aggregateRules: [rule] };
+    }
+    const rules = nativeToFriendly([rule], 'all');
+    const result = schema.safeParse({ action: 'update', name: 'x', rules });
+    assert.equal(result.success, true, `${depth} groups: ${JSON.stringify(result.error?.issues)}`);
+    assert.deepEqual(validateRuleDocument(rules), []);
+    assert.deepEqual(friendlyToNative(rules).rules, [rule]);
+  }
 });

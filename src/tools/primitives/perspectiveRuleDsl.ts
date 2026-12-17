@@ -512,7 +512,9 @@ export function nativeToFriendly(
   const rules = Array.isArray(nativeRules) ? nativeRules : [];
   return {
     match: isAggregation(aggregation) ? aggregation : 'all',
-    rules: rules.map((rule) => nativeRuleToNode(rule, names, 0)),
+    // Top-level rules are depth 1, as in validateRuleDocument, so a group the
+    // update would refuse as too deep is returned raw and can be sent back.
+    rules: rules.map((rule) => nativeRuleToNode(rule, names, 1)),
   };
 }
 
