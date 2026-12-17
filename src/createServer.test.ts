@@ -360,3 +360,25 @@ test('a very broad malformed rule array still gets a bounded validation message'
     await client.close();
   }
 });
+
+// The synchronous parser still overflowed when the broad malformed array sat
+// inside a group, because each element's issues are pushed in one call. That
+// RangeError now becomes a bounded validation error. dryRun keeps it from writing.
+test('a broad malformed rule array inside a group still gets a bounded validation error', async () => {
+  const args = {
+    action: 'update',
+    name: 'x',
+    dryRun: true,
+    rules: { match: 'any', rules: [{ match: 'any', rules: Array.from({ length: 99_000 }, () => ({})) }] },
+  };
+  assert.ok(elementCount(args) < MAX_TOOL_INPUT_ELEMENTS);
+  const client = await connectedClient();
+  try {
+    const message = await errorText(client, 'manage_perspectives', args);
+    assert.doesNotMatch(message, /Maximum call stack/);
+    assert.match(message, /Input validation error/);
+    assert.ok(message.length <= MAX_TOOL_ERROR_CHARS);
+  } finally {
+    await client.close();
+  }
+});

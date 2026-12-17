@@ -44,9 +44,11 @@ function inputElementCount(value: unknown, max: number): number {
  * Parse tool input synchronously when possible. zod 4.6.7's async object
  * parser hands every collected issue to a single push call, which overflows
  * the call stack past roughly 140,000 issues (70,000 empty perspective rules,
- * well under the input cap) and loses the bounded message; the synchronous
- * parser does not. No tool schema here has async refinements, but a schema
- * that does is still parsed asynchronously.
+ * well under the input cap). The synchronous parser handles a flat array of
+ * that size, but it still overflows when such an array sits inside another
+ * element, because each element's issues are pushed in one call too; the
+ * caller handles that RangeError. No tool schema here has async refinements,
+ * but a schema that does is still parsed asynchronously.
  */
 async function parseToolInput(schema: unknown, input: unknown) {
   try {
@@ -98,7 +100,21 @@ function boundToolErrors(server: McpServer): void {
     if (!tool.inputSchema) return undefined;
     const schema = normalizeObjectSchema(tool.inputSchema as never) ?? tool.inputSchema;
     // Like the SDK: a tools/call may omit arguments, which means an empty object.
-    const result = await parseToolInput(schema, args ?? {});
+    let result: Awaited<ReturnType<typeof parseToolInput>>;
+    try {
+      result = await parseToolInput(schema, args ?? {});
+    } catch (error) {
+      // zod exhausted the stack collecting issues: the arguments are malformed
+      // throughout. Report that as a bounded validation error rather than a
+      // bare stack error; there are too many issues to list paths.
+      if (error instanceof RangeError) {
+        throw new McpError(
+          ErrorCode.InvalidParams,
+          `Input validation error: Invalid arguments for tool ${toolName}: too many validation issues to list; check that every element matches the tool's input schema`,
+        );
+      }
+      throw error;
+    }
     if (!result.success) {
       throw new McpError(
         ErrorCode.InvalidParams,
