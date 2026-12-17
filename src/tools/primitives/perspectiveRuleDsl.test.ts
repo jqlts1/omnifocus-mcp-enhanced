@@ -313,3 +313,22 @@ test('an unresolved reference is rendered visibly rather than silently', () => {
   });
   assert.match(text, /<unresolved gone-1>/);
 });
+
+// A group nested past MAX_RULE_DEPTH is read as a raw rule, and only the raw
+// rule's own keys were checked, so an ignored key inside it was written.
+test('rule keys the filter engine ignores are rejected inside nested raw groups', () => {
+  const ignored = { aggregateType: 'all', aggregateRules: [{ disabledRule: { actionHasDateToday: true } }] };
+  const native = { aggregateType: 'any', aggregateRules: [{ actionAvailability: 'available' }, ignored] };
+  const errors = validateRuleDocument({ match: 'all', rules: [{ type: 'raw', native }] });
+  assert.equal(errors.length, 1, JSON.stringify(errors));
+  assert.match(errors[0] as string, /"actionHasDateToday" .*match everything/);
+
+  // The same group past the nesting limit, as get returns it.
+  let rule: Record<string, unknown> = native;
+  for (let level = 0; level < MAX_RULE_DEPTH; level += 1) rule = { aggregateType: 'all', aggregateRules: [rule] };
+  assert.match(validateRuleDocument(nativeToFriendly([rule], 'all')).join(' '), /actionHasDateToday/);
+
+  // A valid group past the limit still passes unchanged.
+  const valid = { aggregateType: 'any', aggregateRules: [{ actionAvailability: 'available' }] };
+  assert.deepEqual(validateRuleDocument({ match: 'all', rules: [{ type: 'raw', native: valid }] }), []);
+});
